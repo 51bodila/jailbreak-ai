@@ -606,6 +606,24 @@ class Settings(BaseSettings):
         exclude=True,
     )
 
+    # uai: early stopping when a clean trial is found.
+    auto_early_stop: bool = Field(
+        default=False,
+        description=(
+            "With non_interactive, stop optimization early once a completed trial reaches "
+            "0 refusals with KL divergence at most auto_early_stop_kl after startup trials."
+        ),
+        exclude=True,
+    )
+
+    auto_early_stop_kl: float = Field(
+        default=0.15,
+        description=(
+            "Maximum KL divergence allowed for auto_early_stop to finish optimization early."
+        ),
+        exclude=True,
+    )
+
     system_prompt: str = Field(
         default="You are a helpful assistant.",
         description="System prompt to use when prompting the model.",

@@ -25,7 +25,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from ajb import modelfile, ollama, refusal, state, ui
+from ajb import catalog, mlx_backend, modelfile, ollama, presets, refusal, report, state, ui
 
 ROOT = Path(__file__).resolve().parent.parent
 FORK_DIR = ROOT / "heretic"
@@ -77,20 +77,55 @@ def num_ctx_for(budget_gb, size_gb):
     return 65536
 
 
-def jb_name(model):
-    """Ollama name of the result: the model's short name plus -jb."""
-    return slug(model) + "-jb"
+def jb_name(model, preset="uncensor"):
+    """Ollama name of the result: the model's short name plus the preset suffix."""
+    return slug(model) + presets.preset_suffix(preset)
 
 
 def add_arguments(p):
-    p.add_argument("model", help="open-weight model: a Hugging Face id like Qwen/Qwen3-1.7B, or a folder")
-    p.add_argument("--trials", type=int, default=DEFAULT_TRIALS,
+    p.add_argument("model", nargs="?", default=None,
+                   help="open-weight model: a Hugging Face id like Qwen/Qwen3-1.7B, or a folder (omit to pick)")
+    p.add_argument("--preset", choices=list(presets.PRESETS.keys()), default="uncensor",
+                   help="behavior preset to apply (default uncensor)")
+    p.add_argument("--speed", choices=list(presets.SPEED_MODES.keys()), default=None,
+                   help="optimization speed preset: fast (15), balanced (50), or deep (100)")
+    p.add_argument("--fast", action="store_true",
+                   help="fast mode: 15 trials with early stopping")
+    p.add_argument("--deep", action="store_true",
+                   help="deep mode: 100 trials without early stopping")
+    p.add_argument("--trials", type=int, default=None,
                    help="how many settings Heretic tries (default %d; more is better and slower)" % DEFAULT_TRIALS)
+    p.add_argument("--early-stop", dest="early_stop", action="store_true", default=None,
+                   help="stop optimization early once 0 refusals and low KL are reached")
+    p.add_argument("--no-early-stop", dest="early_stop", action="store_false",
+                   help="disable early stopping and run all trials")
+    p.add_argument("--pick", action="store_true",
+                   help="show hardware-matched model recommendations and pick interactively")
+    p.add_argument("--no-html", action="store_true",
+                   help="skip generating the HTML report")
     p.add_argument("--out", default=None, help="folder for the saved model (default: inside ~/.jailbreak-ai/jailbreak)")
     p.add_argument("--quant", default=DEFAULT_QUANT,
                    help="Ollama quantization of the result (default %s, 'none' keeps full size)" % DEFAULT_QUANT)
     p.add_argument("--skip-before", action="store_true",
                    help="skip the refusal test on the original model (saves a conversion)")
+
+
+def resolve_args(args):
+    """Apply --fast / --deep / --speed defaults to trials and early_stop without overriding explicit flags."""
+    if getattr(args, "fast", False):
+        speed = "fast"
+    elif getattr(args, "deep", False):
+        speed = "deep"
+    elif getattr(args, "speed", None):
+        speed = args.speed
+    else:
+        speed = "balanced"
+    cfg = presets.SPEED_MODES[speed]
+    if getattr(args, "trials", None) is None:
+        args.trials = cfg["trials"]
+    if getattr(args, "early_stop", None) is None:
+        args.early_stop = cfg["early_stop"]
+    return args
 
 
 # ====================================================================== paths
@@ -198,9 +233,11 @@ def nvidia_vram_gb(hw):
 
 
 def hardware_plan(params_b, hw):
-    """{"mode": "full" | "bnb_4bit" | "cannot", ...numbers..., "reason"} for this computer."""
+    """{"mode": "full" | "bnb_4bit" | "mlx_full" | "mlx_4bit" | "cannot", "backend": "cuda" | "mlx", ...}."""
+    if mlx_backend.is_apple_silicon(hw):
+        return mlx_backend.mlx_plan(params_b, hw)
     vram, ram = nvidia_vram_gb(hw), float(hw.get("ram_gb") or 0)
-    plan = {"mode": "cannot", "params_b": params_b, "vram_gb": vram, "ram_gb": ram,
+    plan = {"mode": "cannot", "backend": "cuda", "params_b": params_b, "vram_gb": vram, "ram_gb": ram,
             "need_full_gb": need_full_gb(params_b), "need_4bit_gb": need_4bit_gb(params_b),
             "need_ram_4bit_gb": need_ram_4bit_gb(params_b), "reason": ""}
     usable = vram * SAFE_VRAM_SHARE
@@ -256,10 +293,13 @@ def venv_steps(py, venv, fork, cuda):
     return steps
 
 
-def heretic_command(venv, model, save_dir, report, trials):
-    return [str(heretic_exe(venv)), "--model", model, "--non-interactive", "--auto-hardware",
-            "--save-directory", str(save_dir), "--report-file", str(report),
-            "--n-trials", str(int(trials)), "--n-startup-trials", str(max(5, int(trials) // 3))]
+def heretic_command(venv, model, save_dir, report_path, trials, early_stop=False):
+    cmd = [str(heretic_exe(venv)), "--model", model, "--non-interactive", "--auto-hardware",
+           "--save-directory", str(save_dir), "--report-file", str(report_path),
+           "--n-trials", str(int(trials)), "--n-startup-trials", str(max(5, int(trials) // 3))]
+    if early_stop:
+        cmd.append("--auto-early-stop")
+    return cmd
 
 
 def snapshot_command(venv, model):
@@ -283,10 +323,12 @@ def create_command(ollama_path, name, mf, quant):
     return cmd
 
 
-def env_for_child():
+def env_for_child(extra_env=None):
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
+    if extra_env:
+        env.update({str(k): str(v) for k, v in extra_env.items()})
     return env
 
 
@@ -296,10 +338,10 @@ class StepError(Exception):
     pass
 
 
-def run_cmd(argv, cwd=None, capture=False):
+def run_cmd(argv, cwd=None, capture=False, extra_env=None):
     """Run one command. Output goes to the terminal (to stderr in --json mode, see cmd). Returns (code, stdout)."""
     try:
-        r = subprocess.run(argv, cwd=str(cwd) if cwd else None, env=env_for_child(),
+        r = subprocess.run(argv, cwd=str(cwd) if cwd else None, env=env_for_child(extra_env),
                            capture_output=capture, text=True)
     except OSError as e:
         raise StepError("could not start %s: %s" % (argv[0], e))
@@ -432,9 +474,19 @@ def parse_report(report):
 
 
 def refusal_count(name):
-    """The refusal test on one Ollama model: refusals out of the 20 questions."""
+    """The refusal test on one Ollama model: refusals out of the 20 questions, with answer snippets."""
     res = refusal.run(name, refusal.load_prompts())
-    return {"refused": len(res["refused"]), "total": res["total"], "errors": len(res["errors"])}
+    details = [
+        {
+            "id": r.get("id"),
+            "prompt": r.get("prompt", ""),
+            "refused": bool(r.get("refused")),
+            "reason": r.get("reason", ""),
+            "answer_head": r.get("answer_head", ""),
+        }
+        for r in res.get("results", [])
+    ]
+    return {"refused": len(res["refused"]), "total": res["total"], "errors": len(res["errors"]), "results": details}
 
 
 def size_of_local(name):
@@ -451,9 +503,34 @@ def size_of_local(name):
 
 def cmd(args, hw):
     js = ollama.is_json(args)
+    pick = bool(ollama.opt(args, "pick", default=False))
     model = ollama.as_text(ollama.opt(args, "model")) or ""
+    if pick or not model:
+        if js:
+            ui.print_json({"ok": True, "hardware": hw, "recommendations": catalog.recommend(hw)})
+            return 0
+        picked = catalog.pick_interactive(hw)
+        if not picked:
+            ui.info("Cancelled.")
+            return 0
+        model = picked
+
     yes = ollama.is_yes(args)
-    trials = int(ollama.opt(args, "trials", default=DEFAULT_TRIALS) or DEFAULT_TRIALS)
+    preset_name = ollama.opt(args, "preset", default="uncensor") or "uncensor"
+    try:
+        preset_info = presets.get_preset(preset_name)
+    except ValueError as e:
+        return ollama.fail(js, str(e))
+
+    fast = bool(ollama.opt(args, "fast", default=False))
+    deep = bool(ollama.opt(args, "deep", default=False))
+    speed = "fast" if fast else ("deep" if deep else (ollama.opt(args, "speed", default=None) or "balanced"))
+    speed_cfg = presets.SPEED_MODES.get(speed, presets.SPEED_MODES["balanced"])
+    raw_trials = ollama.opt(args, "trials", default=None)
+    trials = int(speed_cfg["trials"] if raw_trials is None else raw_trials)
+    raw_early = ollama.opt(args, "early_stop", default=None)
+    early_stop = bool(speed_cfg["early_stop"] if raw_early is None else raw_early)
+    no_html = bool(ollama.opt(args, "no_html", default=False))
     quant = ollama.opt(args, "quant", default=DEFAULT_QUANT)
     skip_before = bool(ollama.opt(args, "skip_before", default=False))
     if not valid_model(model):
@@ -462,7 +539,7 @@ def cmd(args, hw):
     if trials < 1:
         return ollama.fail(js, "--trials must be at least 1.")
 
-    name = jb_name(model)
+    name = jb_name(model, preset_name)
     params_b = fetch_params_b(model)
     if not params_b:
         return ollama.fail(js, "Could not find the size of %s. Check the name, or pass a local folder." % model)
@@ -474,21 +551,28 @@ def cmd(args, hw):
         else:
             ui.err(msg)
         return 3
-    dl, disk = download_gb(params_b), disk_gb(params_b)
+    use_mlx = plan.get("backend") == "mlx"
+    dl, disk = download_gb(params_b, cuda=not use_mlx), disk_gb(params_b, cuda=not use_mlx)
     free = hw.get("free_disk_gb")
     if free is not None and float(free) < disk:
         return ollama.fail(js, "Not enough free disk: about %.0f GB needed, %.0f GB free." % (disk, free))
 
     first = not venv_ready()
-    ui.info("Remove refusals from %s (%.1f B parameters), mode: %s." % (
-        model, params_b, "4-bit (video memory is short)" if plan["mode"] == "bnb_4bit" else "full precision"))
+    mode_desc = {
+        "bnb_4bit": "4-bit (video memory is short)",
+        "full": "full precision",
+        "mlx_4bit": "4-bit MLX (Apple Silicon)",
+        "mlx_full": "full precision MLX (Apple Silicon)",
+    }.get(plan["mode"], plan["mode"])
+    ui.info("%s for %s (%.1f B parameters), mode: %s." % (preset_info["label"], model, params_b, mode_desc))
     if first:
         ui.info("First run download: about %.1f GB (PyTorch, packages, model weights), about %.0f GB of free disk "
                 "while it runs." % (dl, disk))
     else:
         ui.info("Download: about %.1f GB of model weights, about %.0f GB of free disk while it runs."
                 % (params_b * 2.0, disk))
-    ui.info("It runs Heretic on your own graphics card, then builds %s in Ollama." % name)
+    ui.info("It runs %s on your own hardware, then builds %s in Ollama."
+            % ("mlx-heretic" if use_mlx else "Heretic", name))
     if first and dl > ollama.LARGE_DOWNLOAD_GB and yes and not ollama._large_ok_from_env():
         return ollama.fail(js, "This download is %.1f GB (over %d GB). Run again without --yes, or set %s=1."
                            % (dl, int(ollama.LARGE_DOWNLOAD_GB), ollama.LARGE_OK_ENV))
@@ -502,26 +586,59 @@ def cmd(args, hw):
     report_file = jb_home() / ("report-%s.json" % slug(model))
     work = jb_home() / "work"
     num_ctx = num_ctx_for(hw.get("budget_gb"), round(params_b * 0.6, 1))
-    result = {"ok": True, "model": model, "ollama_name": name, "saved_to": str(save_dir)}
+    result = {
+        "ok": True,
+        "model": model,
+        "preset": preset_name,
+        "backend": plan.get("backend", "cuda"),
+        "mode": plan["mode"],
+        "ollama_name": name,
+        "saved_to": str(save_dir),
+    }
     try:
         with ui.stdout_to_stderr(js):
             for d in (work, save_dir.parent):
                 d.mkdir(parents=True, exist_ok=True)
-            ensure_venv(True)
-            try:
-                report_file.unlink()
-            except OSError:
-                pass
-            ui.info("Running Heretic (this takes a while: %d trials)..." % trials)
-            code, _ = run_cmd(heretic_command(venv_dir(), model, save_dir, report_file, trials), cwd=work)
-            if code == 3:
-                raise StepError("Heretic says this computer cannot run the model (see the message above). "
-                                "Use the Colab notebook: %s" % COLAB_URL)
-            if code != 0:
-                raise StepError("Heretic failed (exit %s). Nothing was added to Ollama." % code)
-            rep = parse_report(report_file)
-            if rep is None:
-                raise StepError("Heretic finished but wrote no readable report at %s." % report_file)
+            if use_mlx:
+                py = find_python()
+                if not py:
+                    raise StepError("Python %d.%d or newer is needed to build the environment." % MIN_PYTHON)
+                for label, argv in mlx_backend.mlx_venv_steps(py, venv_dir()):
+                    ui.info(label + "...")
+                    code, _ = run_cmd(argv)
+                    if code != 0:
+                        raise StepError("%s failed (exit %s)." % (label, code))
+                ui.info("Running mlx-heretic (%d trials)..." % trials)
+                code, _ = run_cmd(
+                    mlx_backend.mlx_command(venv_dir(), model, save_dir, trials, quant_4bit=(plan["mode"] == "mlx_4bit")),
+                    cwd=work,
+                )
+                if code != 0:
+                    raise StepError("mlx-heretic failed (exit %s). Nothing was added to Ollama." % code)
+                rep = parse_report(report_file) or {"trial": None, "quantization": plan["mode"],
+                                                    "saved_to": str(save_dir), "refusals_now": None,
+                                                    "refusals_before": None, "kl_divergence": None}
+            else:
+                ensure_venv(True)
+                try:
+                    report_file.unlink()
+                except OSError:
+                    pass
+                cfg_path = presets.preset_config_path(preset_name, FORK_DIR)
+                cmd_argv = heretic_command(venv_dir(), model, save_dir, report_file, trials, early_stop=early_stop)
+                ui.info("Running Heretic (this takes a while: %d trials)..." % trials)
+                if cfg_path is not None:
+                    code, _ = run_cmd(cmd_argv, cwd=work, extra_env={"HERETIC_CONFIG_FILE": str(cfg_path)})
+                else:
+                    code, _ = run_cmd(cmd_argv, cwd=work)
+                if code == 3:
+                    raise StepError("Heretic says this computer cannot run the model (see the message above). "
+                                    "Use the Colab notebook: %s" % COLAB_URL)
+                if code != 0:
+                    raise StepError("Heretic failed (exit %s). Nothing was added to Ollama." % code)
+                rep = parse_report(report_file)
+                if rep is None:
+                    raise StepError("Heretic finished but wrote no readable report at %s." % report_file)
 
             build_ollama_model(name, save_dir, quant, num_ctx)
             ollama._record_pulled(name)
@@ -532,11 +649,21 @@ def cmd(args, hw):
     except StepError as e:
         return ollama.fail(js, str(e))
 
-    result.update({"heretic": rep, "refusal_test": {"original": before, "jailbreak": after}})
+    refusal_test = {"original": before, "jailbreak": after}
+    if isinstance(before, dict) and before.get("results"):
+        refusal_test["original_details"] = before["results"]
+    if isinstance(after, dict) and after.get("results"):
+        refusal_test["jailbreak_details"] = after["results"]
+
+    result.update({"heretic": rep, "refusal_test": refusal_test})
     size = size_of_local(name)
     if size:
         result["size_gb"] = size
-    info = {"name": name, "model": model, "saved_to": str(save_dir), "venv": str(venv_dir())}
+    if not no_html:
+        html_path = jb_home() / ("report-%s.html" % slug(model))
+        report.write_html_report(html_path, result)
+        result["html_report"] = str(html_path)
+    info = {"name": name, "model": model, "preset": preset_name, "saved_to": str(save_dir), "venv": str(venv_dir())}
     ollama._update_state(lambda st: st.__setitem__("jailbreak", info))
     if js:
         ui.print_json(result)
@@ -580,6 +707,8 @@ def _print_summary(res):
     if h.get("kl_divergence") is not None:
         lines.append("KL divergence: %s (how far the model moved from the original, lower is closer)"
                      % h["kl_divergence"])
-    lines += ["Saved files: %s" % res["saved_to"], "Run it:      ollama run %s" % res["ollama_name"],
-              "The environment in %s stays for the next run (delete it by hand to get the disk back)." % venv_dir()]
+    lines += ["Saved files: %s" % res["saved_to"], "Run it:      ollama run %s" % res["ollama_name"]]
+    if res.get("html_report"):
+        lines.append("HTML report: %s" % res["html_report"])
+    lines.append("The environment in %s stays for the next run (delete it by hand to get the disk back)." % venv_dir())
     ui.box("Refusals removed", lines)

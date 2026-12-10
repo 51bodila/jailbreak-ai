@@ -38,3 +38,6 @@ jobs:
 
       - name: Command line starts
         run: python jb.py --help
+
+      - name: Hardware model picker JSON
+        run: python jb.py --pick --json

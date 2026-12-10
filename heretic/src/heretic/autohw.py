@@ -186,3 +186,25 @@ def build_report(model: str, trial: Any, save_directory: str, quantization: str,
 
 def write_report(path: str, report: dict[str, Any]) -> None:
     Path(path).write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+
+# uai: pure-stdlib early stopping check for non-interactive runs.
+def should_early_stop(
+    trial: Any,
+    completed_count: int,
+    min_trials: int = 10,
+    max_kl: float = 0.15,
+) -> bool:
+    """Return True when enough trials have run and this trial has 0 refusals with KL <= max_kl."""
+    if completed_count < min_trials:
+        return False
+    sc = trial_scores(trial)
+    ref, kl = _find(sc, "refusals"), _find(sc, "kl divergence")
+    if ref is None or kl is None:
+        return False
+    try:
+        ref_val = float(ref["value"])
+        kl_val = float(kl["value"])
+    except (TypeError, ValueError):
+        return False
+    return ref_val == 0.0 and kl_val <= float(max_kl)

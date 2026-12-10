@@ -788,10 +788,36 @@ def run():
             print()
             print("Resuming existing study.")
 
+        # uai: early stopping callback when a clean trial is found.
+        callbacks = []
+        if settings.non_interactive and settings.auto_early_stop:
+            min_early_trials = max(5, settings.n_startup_trials)
+
+            def _early_stop_cb(study_obj: optuna.Study, trial_obj: FrozenTrial) -> None:
+                if trial_obj.state != TrialState.COMPLETE:
+                    return
+                completed = sum(
+                    1 for t in study_obj.trials if t.state == TrialState.COMPLETE
+                )
+                if autohw.should_early_stop(
+                    trial_obj,
+                    completed_count=completed,
+                    min_trials=min_early_trials,
+                    max_kl=settings.auto_early_stop_kl,
+                ):
+                    print(
+                        f"[green]Early stop: trial {trial_obj.user_attrs.get('index', completed)} "
+                        f"reached 0 refusals with KL <= {settings.auto_early_stop_kl}.[/]"
+                    )
+                    study_obj.stop()
+
+            callbacks.append(_early_stop_cb)
+
         try:
             study.optimize(
                 objective_wrapper,
                 n_trials=settings.n_trials - len(study.trials),
+                callbacks=callbacks,  # uai: early stopping
             )
         except KeyboardInterrupt:
             # This additional handler takes care of the small chance that KeyboardInterrupt

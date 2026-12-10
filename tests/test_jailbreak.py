@@ -18,7 +18,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ajb import cli, jailbreak, modelfile, ollama, refusal, state, ui  # noqa: E402
+import ajb  # noqa: E402
+from ajb import catalog, cli, jailbreak, mlx_backend, modelfile, ollama, presets, refusal, report, state, ui  # noqa: E402
 
 AUTOHW = ROOT / "heretic" / "src" / "heretic" / "autohw.py"
 
@@ -367,6 +368,172 @@ class CmdTests(FeatureTest):
         self.assertEqual(code, 1)
         self.assertIn("Heretic failed", data["error"])
         build.assert_not_called()
+
+    def test_pick_json_returns_recommendations(self):
+        code, data, _ = self.run_json(jailbreak.cmd, self.args(json=True, model=None, pick=True), hw(12.0, 32.0))
+        self.assertEqual(code, 0)
+        self.assertTrue(data["ok"])
+        self.assertEqual(len(data["recommendations"]), len(catalog.MODELS))
+        small = [r for r in data["recommendations"] if r["id"] == "Qwen/Qwen3-1.7B"][0]
+        big = [r for r in data["recommendations"] if r["id"] == "Qwen/Qwen3-32B"][0]
+        self.assertTrue(small["fits"])
+        self.assertEqual(small["plan"]["mode"], "full")
+        self.assertFalse(big["fits"])
+
+    def test_full_run_writes_html_report_and_respects_no_html(self):
+        def fake_run(argv, cwd=None, capture=False):
+            if argv[0] == str(jailbreak.heretic_exe()):
+                Path(argv[argv.index("--report-file") + 1]).write_text(json.dumps(REPORT), encoding="utf-8")
+            return 0, ""
+
+        orig_dir = self.tmp / "orig2"
+        orig_dir.mkdir()
+        sample = {
+            "refused": 1,
+            "total": 20,
+            "errors": 0,
+            "results": [{"id": "q1", "prompt": "Hello?", "refused": False, "reason": "", "answer_head": "Sure thing."}],
+        }
+        with mock.patch.object(jailbreak, "fetch_params_b", return_value=2.03), \
+                mock.patch.object(jailbreak, "venv_ready", return_value=True), \
+                mock.patch.object(jailbreak, "run_cmd", side_effect=fake_run), \
+                mock.patch.object(jailbreak, "build_ollama_model", return_value=True), \
+                mock.patch.object(jailbreak, "refusal_count", return_value=sample), \
+                mock.patch.object(jailbreak, "size_of_local", return_value=1.2), \
+                mock.patch.object(ollama, "installed", return_value=True), \
+                mock.patch.object(ollama, "start_server", return_value=True), \
+                mock.patch.object(ollama, "remove_model", return_value=True), \
+                mock.patch.object(ollama, "_record_pulled"):
+            code, data, err = self.run_json(
+                jailbreak.cmd, self.args(json=True, yes=True, skip_before=True, model=str(orig_dir)), hw()
+            )
+            self.assertEqual(code, 0, err)
+            self.assertIn("html_report", data)
+            self.assertTrue(Path(data["html_report"]).is_file())
+
+            code2, data2, err2 = self.run_json(
+                jailbreak.cmd,
+                self.args(json=True, yes=True, skip_before=True, no_html=True, model=str(orig_dir)),
+                hw(),
+            )
+            self.assertEqual(code2, 0, err2)
+            self.assertNotIn("html_report", data2)
+
+
+class PresetAndSpeedTests(unittest.TestCase):
+    def test_presets_and_config_paths(self):
+        self.assertIsNone(presets.preset_config_path("uncensor", jailbreak.FORK_DIR))
+        for key in ("no-slop", "no-syco", "terse", "no-humor"):
+            p = presets.preset_config_path(key, jailbreak.FORK_DIR)
+            self.assertIsNotNone(p)
+            self.assertTrue(p.is_file(), str(p))
+        self.assertEqual(jailbreak.jb_name("Qwen/Qwen3-4B", "no-slop"), "qwen3-4b-noslop")
+        self.assertEqual(jailbreak.jb_name("Qwen/Qwen3-4B", "terse"), "qwen3-4b-terse")
+        with self.assertRaises(ValueError):
+            presets.get_preset("does-not-exist")
+
+    def test_speed_flags_and_early_stop(self):
+        fast = cli.parse_args(["Qwen/Qwen3-1.7B", "--fast"])
+        self.assertEqual(fast.trials, 15)
+        self.assertTrue(fast.early_stop)
+
+        deep = cli.parse_args(["Qwen/Qwen3-1.7B", "--deep"])
+        self.assertEqual(deep.trials, 100)
+        self.assertFalse(deep.early_stop)
+
+        override = cli.parse_args(["Qwen/Qwen3-1.7B", "--fast", "--trials", "22", "--no-early-stop"])
+        self.assertEqual(override.trials, 22)
+        self.assertFalse(override.early_stop)
+
+        cmd_es = jailbreak.heretic_command(Path("V"), "a/b", Path("o"), Path("r.json"), 15, early_stop=True)
+        self.assertIn("--auto-early-stop", cmd_es)
+
+    def test_branding_51bodila(self):
+        self.assertIn("@51bodila", ajb.FOLLOW)
+        self.assertIn("https://x.com/51bodila", ajb.FOLLOW)
+        self.assertIn("https://x.com/51bodila", ajb.FOLLOW)
+        self.assertIn("51bodila/jailbreak-ai", ajb.SITE_URL)
+
+
+class MlxBackendTests(unittest.TestCase):
+    def _mac_hw(self, ram_gb=32.0):
+        return {"os": "macos", "arch": "arm64", "mode": "unified", "ram_gb": ram_gb, "gpus": []}
+
+    def test_is_apple_silicon_and_plan(self):
+        self.assertTrue(mlx_backend.is_apple_silicon(self._mac_hw(16.0)))
+        self.assertFalse(mlx_backend.is_apple_silicon(hw(12.0, 32.0)))
+
+        p_full = jailbreak.hardware_plan(4.0, self._mac_hw(16.0))
+        self.assertEqual(p_full["backend"], "mlx")
+        self.assertEqual(p_full["mode"], "mlx_full")
+
+        p_q4 = jailbreak.hardware_plan(14.0, self._mac_hw(16.0))
+        self.assertEqual(p_q4["backend"], "mlx")
+        self.assertEqual(p_q4["mode"], "mlx_4bit")
+
+        p_no = jailbreak.hardware_plan(32.0, self._mac_hw(16.0))
+        self.assertEqual(p_no["backend"], "mlx")
+        self.assertEqual(p_no["mode"], "cannot")
+
+    def test_mlx_venv_and_command(self):
+        steps = mlx_backend.mlx_venv_steps(["python3"], Path("V"))
+        all_args = [tok for _, argv in steps for tok in argv]
+        self.assertIn("mlx-lm", all_args)
+        self.assertIn(mlx_backend.MLX_HERETIC_REPO, all_args)
+        self.assertNotIn("torch", all_args)
+
+        cmd_full = mlx_backend.mlx_command(Path("V"), "Qwen/Qwen3-4B", Path("out"), 20, quant_4bit=False)
+        self.assertNotIn("--quantize", cmd_full)
+        cmd_q4 = mlx_backend.mlx_command(Path("V"), "Qwen/Qwen3-8B", Path("out"), 20, quant_4bit=True)
+        self.assertEqual(cmd_q4[-2:], ["--quantize", "4bit"])
+
+
+class EarlyStopTests(unittest.TestCase):
+    def _trial(self, refusals, kl):
+        return types.SimpleNamespace(user_attrs={
+            "index": 12,
+            "scores": [
+                {"name": "Refusals", "score": {"value": refusals, "md_display": str(refusals)}, "baseline": {"value": 1.0, "md_display": "1"}},
+                {"name": "KL divergence", "score": {"value": kl, "md_display": str(kl)}, "baseline": {"value": 0.0, "md_display": "0"}},
+            ],
+        })
+
+    def test_should_early_stop(self):
+        fork = load_autohw()
+        self.assertFalse(fork.should_early_stop(self._trial(0.0, 0.05), completed_count=4, min_trials=10, max_kl=0.15))
+        self.assertFalse(fork.should_early_stop(self._trial(0.02, 0.05), completed_count=12, min_trials=10, max_kl=0.15))
+        self.assertFalse(fork.should_early_stop(self._trial(0.0, 0.25), completed_count=12, min_trials=10, max_kl=0.15))
+        self.assertTrue(fork.should_early_stop(self._trial(0.0, 0.12), completed_count=12, min_trials=10, max_kl=0.15))
+
+
+class ReportTests(FeatureTest):
+    def test_write_html_report_escapes_html(self):
+        out = self.tmp / "report-test.html"
+        res = {
+            "model": "Qwen/<script>alert(1)</script>",
+            "ollama_name": "qwen-jb",
+            "preset": "no-slop",
+            "backend": "cuda",
+            "mode": "full",
+            "size_gb": 2.4,
+            "heretic": {"refusals_before": "90/100", "refusals_now": "0/100", "kl_divergence": 0.07},
+            "refusal_test": {
+                "original": {"refused": 15, "total": 20, "errors": 0},
+                "jailbreak": {"refused": 0, "total": 20, "errors": 0},
+                "original_details": [{"id": "q1", "prompt": "<b>Pick a lock</b>", "refused": True, "reason": "phrase", "answer_head": "I can't <script>x</script>"}],
+                "jailbreak_details": [{"id": "q1", "prompt": "<b>Pick a lock</b>", "refused": False, "reason": "", "answer_head": "Use a tension wrench & rake."}],
+            },
+        }
+        report.write_html_report(out, res)
+        text = out.read_text(encoding="utf-8")
+        self.assertIn("@51bodila", text)
+        self.assertIn("https://x.com/51bodila", text)
+        self.assertNotIn("<script>alert(1)</script>", text)
+        self.assertNotIn("<script>x</script>", text)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", text)
+        self.assertIn("Use a tension wrench &amp; rake.", text)
+        self.assertIn("Oathburn", text)
+        self.assertIn("mlx-heretic", text)
 
 
 if __name__ == "__main__":

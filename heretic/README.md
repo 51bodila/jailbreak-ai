@@ -19,11 +19,17 @@ Every changed spot in the code is marked with a `# uai:` comment.
 3. Automatic hardware settings (`--auto-hardware`): reads the model size and this computer's video memory and RAM, then uses
    full precision when it fits, `bnb_4bit` when VRAM is short, and stops with exit code 3 and a message that names the
    needed memory and points to `colab.ipynb` when it cannot run. The numbers are estimates (`src/heretic/autohw.py`).
-4. `colab.ipynb`: the same run on a free Colab GPU, for computers that cannot run it locally.
-5. Taken from the maintained fork [Oathburn](https://github.com/Oathbreaker-AI/oathburn) (AGPL-3.0, by Oathbreaker /
+4. `# uai:` early stopping (`--auto-early-stop`, `--auto-early-stop-kl`, default 0.15): with `--non-interactive`, stops
+   optimization early once a completed trial reaches 0 refusals with KL divergence at most `--auto-early-stop-kl` after
+   startup trials, inspired by [Oathburn](https://github.com/Oathbreaker-AI/oathburn)'s early-stopping support.
+   (`src/heretic/config.py`, `src/heretic/main.py`)
+5. `colab.ipynb`: the same run on a free Colab GPU (with preset selection for `uncensor`, `no-slop`, `no-syco`, and `terse`,
+   early stopping, and optional GGUF conversion with [llama.cpp](https://github.com/ggml-org/llama.cpp)), for computers that
+   cannot run it locally.
+6. Taken from the maintained fork [Oathburn](https://github.com/Oathbreaker-AI/oathburn) (AGPL-3.0, by Oathbreaker /
    Formacha LLC): commit `bf03a23` by Matt Van Horn, a fix for two-dimensional MoE activations (Qwen3.5/3.6 MoE) in
-   `src/heretic/model.py`. Oathburn also has progress files, early stopping and Qwen 4 loading changes that we did not take.
-6. `pyproject.toml`: version `2.1.0+uai1`.
+   `src/heretic/model.py`. Oathburn also has progress files and Qwen 4 loading changes that we did not take.
+7. `pyproject.toml`: version `2.1.0+uai1`.
 
 Install by hand (inside a virtual environment, with a CUDA build of PyTorch already installed):
 

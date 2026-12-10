@@ -1,4 +1,4 @@
-"""Command line: ajb MODEL [--yes] [--json] [--trials N] [--out DIR] [--quant Q] [--skip-before]."""
+"""Command line: ajb [MODEL] [--preset P] [--fast|--deep|--speed S] [--pick] [--yes] [--json] [--trials N] [--out DIR] [--quant Q] [--skip-before] [--no-html]."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def build_parser():
 
 
 def parse_args(argv=None):
-    return build_parser().parse_args(argv)
+    return jailbreak.resolve_args(build_parser().parse_args(argv))
 
 
 def main(argv=None):
