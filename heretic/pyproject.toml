@@ -1,6 +1,6 @@
 [project]
 name = "heretic-llm"
-# uai: version suffix "+uai1" added by the all-jailbroken-ai fork
+# uai: version suffix "+uai1" added by the jailbreak-ai fork
 version = "2.1.0+uai1"
 description = "Training-free language model modification"
 readme = "README.md"

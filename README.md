@@ -9,7 +9,7 @@
   <a href="https://x.com/0xCodila"><img alt="Follow @0xCodila" src="https://img.shields.io/badge/Follow-%400xCodila-111111?style=flat-square&logo=x&logoColor=white"></a>
 </p>
 
-# all-jailbroken-ai
+# jailbreak-ai
 
 One command removes the refusals from an open-weight model on your own computer. It runs the Heretic fork, converts the result to GGUF, builds an Ollama model and prints before and after numbers: how many of 20 harmless questions the original refused and how many the result refuses, plus Heretic's KL divergence (how far the model moved from the original).
 
@@ -28,8 +28,8 @@ Looking for a ready-made uncensored model instead of making one? See the sister 
 Needs Python 3.9 or newer, [Ollama](https://ollama.com/download), git, and an NVIDIA graphics card (CUDA).
 
 ```bash
-git clone https://github.com/51bodila/all-jailbroken-ai.git
-cd all-jailbroken-ai
+git clone https://github.com/51bodila/jailbreak-ai.git
+cd jailbreak-ai
 python jb.py Qwen/Qwen3-1.7B
 ```
 
@@ -49,7 +49,7 @@ It checks your computer first, says how much it will download, and asks before i
 ## What happens
 
 1. It reads your video memory, RAM and free disk and picks full precision or 4-bit mode. If the model does not fit, it says so and points you to the Colab notebook.
-2. It builds a separate Python environment in `~/.all-jailbroken-ai/jailbreak/venv` and installs PyTorch with CUDA and the fork there. Your own Python packages are not touched.
+2. It builds a separate Python environment in `~/.jailbreak-ai/jailbreak/venv` and installs PyTorch with CUDA and the fork there. Your own Python packages are not touched.
 3. It runs the fork of Heretic with no prompts: it tries settings, picks the trial with the fewest refusals whose KL divergence stays under 1.0, and saves the model.
 4. It converts the model to GGUF with llama.cpp's converter and builds the Ollama model `<name>-jb`.
 5. It runs the 20-question refusal test on the original and on the result and prints both next to Heretic's own numbers.
@@ -63,11 +63,11 @@ It checks your computer first, says how much it will download, and asks before i
 | Video memory | an NVIDIA card with about 4 GB or more; a 12 GB card has room to spare |
 | Time | depends on the card and `--trials`; fewer trials finish sooner |
 
-Bigger models need more: roughly 2.3 GB of video memory per billion parameters at full precision, or about 0.6 GB per billion in 4-bit mode (which also needs system RAM to save the result). The estimates come from `heretic/src/heretic/autohw.py` and are not measurements. Later runs skip the PyTorch download. Delete `~/.all-jailbroken-ai/jailbreak` to get the disk back.
+Bigger models need more: roughly 2.3 GB of video memory per billion parameters at full precision, or about 0.6 GB per billion in 4-bit mode (which also needs system RAM to save the result). The estimates come from `heretic/src/heretic/autohw.py` and are not measurements. Later runs skip the PyTorch download. Delete `~/.jailbreak-ai/jailbreak` to get the disk back.
 
 ## No suitable graphics card?
 
-Run the same thing on a free Colab GPU: [open the notebook](https://colab.research.google.com/github/51bodila/all-jailbroken-ai/blob/main/heretic/colab.ipynb) (`heretic/colab.ipynb`). It saves the changed model, and you convert it to GGUF yourself.
+Run the same thing on a free Colab GPU: [open the notebook](https://colab.research.google.com/github/51bodila/jailbreak-ai/blob/main/heretic/colab.ipynb) (`heretic/colab.ipynb`). It saves the changed model, and you convert it to GGUF yourself.
 
 ## Our changes to Heretic
 

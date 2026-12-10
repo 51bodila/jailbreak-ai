@@ -1,12 +1,12 @@
 """ajb: remove the refusals from an open-weight model on this computer.
 
 The work is done by Heretic (Philipp Emanuel Weidmann, AGPL-3.0), forked in heretic/ in this repo. This file
-does not import it: it builds a separate virtual environment under ~/.all-jailbroken-ai/jailbreak/venv, installs
+does not import it: it builds a separate virtual environment under ~/.jailbreak-ai/jailbreak/venv, installs
 the fork there with pip, runs it as its own process, then turns the saved model into a GGUF file and builds
 an Ollama model with `ollama create`.
 
 Steps: check the hardware, say the download size, venv + pip, run heretic (non-interactive), convert to GGUF with
-llama.cpp's convert_hf_to_gguf.py (cloned once into ~/.all-jailbroken-ai/jailbreak/llama.cpp, pip gguf in the venv),
+llama.cpp's convert_hf_to_gguf.py (cloned once into ~/.jailbreak-ai/jailbreak/llama.cpp, pip gguf in the venv),
 quantize while creating the Ollama model, and compare the 20-question refusal test (refusals out of 20) on the
 original and the result.
 
@@ -30,7 +30,7 @@ from ajb import modelfile, ollama, refusal, state, ui
 ROOT = Path(__file__).resolve().parent.parent
 FORK_DIR = ROOT / "heretic"
 COLAB_NOTEBOOK = "heretic/colab.ipynb"
-COLAB_URL = "https://colab.research.google.com/github/51bodila/all-jailbroken-ai/blob/main/heretic/colab.ipynb"
+COLAB_URL = "https://colab.research.google.com/github/51bodila/jailbreak-ai/blob/main/heretic/colab.ipynb"
 ORIGINAL_TMP_NAME = "ajb-original"
 TORCH_INDEX = "https://download.pytorch.org/whl/cu128"
 LLAMACPP_URL = "https://github.com/ggml-org/llama.cpp.git"
@@ -40,7 +40,7 @@ DEFAULT_QUANT = "q4_K_M"
 MIN_PYTHON = (3, 10)
 HF_API = "https://huggingface.co/api/models/"
 
-# Same estimate as jailbreak/src/heretic/autohw.py (a test keeps the two in step). GB for P billion parameters.
+# Same estimate as heretic/src/heretic/autohw.py (a test keeps the two in step). GB for P billion parameters.
 FULL_FACTOR, FULL_FIXED = 2.0 * 1.15, 1.5
 Q4_FACTOR, Q4_FIXED = 0.5 * 1.25, 1.5
 MERGE_RAM_FACTOR, MERGE_RAM_FIXED = 2.0, 2.0
@@ -86,7 +86,7 @@ def add_arguments(p):
     p.add_argument("model", help="open-weight model: a Hugging Face id like Qwen/Qwen3-1.7B, or a folder")
     p.add_argument("--trials", type=int, default=DEFAULT_TRIALS,
                    help="how many settings Heretic tries (default %d; more is better and slower)" % DEFAULT_TRIALS)
-    p.add_argument("--out", default=None, help="folder for the saved model (default: inside ~/.uncensored-ai/jailbreak)")
+    p.add_argument("--out", default=None, help="folder for the saved model (default: inside ~/.jailbreak-ai/jailbreak)")
     p.add_argument("--quant", default=DEFAULT_QUANT,
                    help="Ollama quantization of the result (default %s, 'none' keeps full size)" % DEFAULT_QUANT)
     p.add_argument("--skip-before", action="store_true",

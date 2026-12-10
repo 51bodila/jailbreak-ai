@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2025-2026  Philipp Emanuel Weidmann <pew@worldwidemann.com> + contributors
 #
-# uai: this file was added by the all-jailbroken-ai fork. It holds the logic for the
+# uai: this file was added by the jailbreak-ai fork. It holds the logic for the
 # non-interactive mode and the automatic hardware settings. The decision functions use only
 # the standard library, so they can be tested without PyTorch.
 
@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-COLAB_URL = "https://colab.research.google.com/github/51bodila/all-jailbroken-ai/blob/main/heretic/colab.ipynb"
+COLAB_URL = "https://colab.research.google.com/github/51bodila/jailbreak-ai/blob/main/heretic/colab.ipynb"
 COLAB_NOTEBOOK = "heretic/colab.ipynb"
 
 # Rough memory model, in GB, for a model with P billion parameters (bf16 weights = 2 GB per billion).

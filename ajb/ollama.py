@@ -271,7 +271,7 @@ def install_plan():
 
 
 def _download(url, dest, timeout=120):
-    req = urllib.request.Request(url, headers={"User-Agent": "all-jailbroken-ai"})
+    req = urllib.request.Request(url, headers={"User-Agent": "jailbreak-ai"})
     with urllib.request.urlopen(req, timeout=timeout) as resp, open(dest, "wb") as f:
         shutil.copyfileobj(resp, f)
     return dest

@@ -1,5 +1,5 @@
 # from all-uncensored-ai (github.com/51bodila/all-uncensored-ai), same author. Copied and trimmed; part of this AGPL-3.0 repo.
-"""Our own state in ~/.all-jailbroken-ai/state.json (override the folder with env AJB_HOME).
+"""Our own state in ~/.jailbreak-ai/state.json (override the folder with env AJB_HOME).
 
 Keys (other modules may add more, unknown keys are kept as they are):
   ollama_installed_by_us: bool    we ran the official Ollama installer
@@ -16,7 +16,7 @@ from pathlib import Path
 
 def _home():
     env = os.environ.get("AJB_HOME")
-    return Path(env).expanduser() if env else Path.home() / ".all-jailbroken-ai"
+    return Path(env).expanduser() if env else Path.home() / ".jailbreak-ai"
 
 
 HOME = _home()
@@ -36,13 +36,13 @@ def path():
 def ensure_home():
     """Create HOME, readable only by this user: me.md and the Modelfile hold personal facts.
 
-    The default ~/.all-jailbroken-ai is ours, so it is also tightened if an older version made it with
+    The default ~/.jailbreak-ai is ours, so it is also tightened if an older version made it with
     the default 0755. A folder chosen with AJB_HOME is created the same way but never changed.
     """
     p = Path(HOME)
     created = not p.is_dir()
     p.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if created or p == Path.home() / ".all-jailbroken-ai":
+    if created or p == Path.home() / ".jailbreak-ai":
         try:
             os.chmod(str(p), 0o700)
         except OSError:

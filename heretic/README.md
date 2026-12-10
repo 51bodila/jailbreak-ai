@@ -28,7 +28,7 @@ Every changed spot in the code is marked with a `# uai:` comment.
 Install by hand (inside a virtual environment, with a CUDA build of PyTorch already installed):
 
 ```
-pip install ./jailbreak
+pip install ./heretic
 heretic --model Qwen/Qwen3-1.7B --non-interactive --auto-hardware --save-directory out --report-file report.json
 ```
 

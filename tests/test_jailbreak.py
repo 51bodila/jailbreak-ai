@@ -224,6 +224,15 @@ class HelperTests(unittest.TestCase):
         a = cli.parse_args(["some/model"])
         self.assertEqual((a.trials, a.quant, a.yes, a.json), (50, "q4_K_M", False, False))
 
+    def test_repo_urls_and_help_paths(self):
+        fork = load_autohw()
+        self.assertEqual(jailbreak.COLAB_URL, fork.COLAB_URL)
+        self.assertIn("51bodila/jailbreak-ai", jailbreak.COLAB_URL)
+        out_action = [a for a in cli.build_parser()._actions if a.dest == "out"][0]
+        self.assertIn("~/.jailbreak-ai/jailbreak", out_action.help)
+        self.assertNotIn("uncensored-ai", out_action.help)
+        self.assertNotIn("all-jailbroken-ai", out_action.help)
+
 
 class ForkTrialTests(unittest.TestCase):
     def trial(self, idx, refusals, kl):

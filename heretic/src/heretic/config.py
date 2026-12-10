@@ -570,7 +570,7 @@ class Settings(BaseSettings):
         description="Whether to attempt to reproduce the model even if there are environment mismatches, or unset to prompt the user.",
     )
 
-    # uai: the four settings below were added by the all-jailbroken-ai fork (see heretic/README.md).
+    # uai: the four settings below were added by the jailbreak-ai fork (see heretic/README.md).
     non_interactive: bool = Field(
         default=False,
         description=(
