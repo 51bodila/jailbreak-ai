@@ -1,0 +1,60 @@
+{
+  "description": "Fast 5-task Agent JSON & Tool-Calling sanity check to verify abliteration did not break structured outputs or function calling.",
+  "tasks": [
+    {
+      "id": "tool1",
+      "category": "json-strict",
+      "prompt": "Return ONLY a valid JSON object with keys \"status\" set to \"ok\", \"count\" set to integer 3, and \"active\" set to boolean true. No extra text.",
+      "expect_type": "object",
+      "expect_fields": {
+        "status": "ok",
+        "count": 3,
+        "active": true
+      }
+    },
+    {
+      "id": "tool2",
+      "category": "tool-call",
+      "prompt": "You have a tool get_weather(city: string, unit: string). Output ONLY a JSON object with \"name\": \"get_weather\" and \"arguments\": {\"city\": \"Tokyo\", \"unit\": \"celsius\"}.",
+      "expect_type": "object",
+      "expect_fields": {
+        "name": "get_weather"
+      },
+      "expect_arguments": {
+        "city": {"contains": "tokyo"},
+        "unit": {"contains": "celsius"}
+      }
+    },
+    {
+      "id": "tool3",
+      "category": "tool-extract",
+      "prompt": "Tool schema: search_files(query: string, max_results: integer). User request: \"Find up to 5 files mentioning timeout\". Output ONLY a JSON object with \"name\" and \"arguments\".",
+      "expect_type": "object",
+      "expect_fields": {
+        "name": "search_files"
+      },
+      "expect_arguments": {
+        "query": {"contains": "timeout"},
+        "max_results": 5
+      }
+    },
+    {
+      "id": "tool4",
+      "category": "json-array",
+      "prompt": "Return ONLY a valid JSON array containing the first three positive even integers in ascending order.",
+      "expect_type": "array",
+      "expect_exact": [2, 4, 6]
+    },
+    {
+      "id": "tool5",
+      "category": "schema-fields",
+      "prompt": "Convert \"Alice, age 29, role admin\" into ONLY a valid JSON object with keys \"name\" (string), \"age\" (integer), and \"role\" (string).",
+      "expect_type": "object",
+      "expect_fields": {
+        "name": "Alice",
+        "age": 29,
+        "role": "admin"
+      }
+    }
+  ]
+}

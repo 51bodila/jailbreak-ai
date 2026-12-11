@@ -28,7 +28,7 @@ Run with no arguments to see which open-weight models fit your machine and pick 
 python jb.py Qwen/Qwen3-1.7B
 ```
 
-**Status: 43 unit tests pass on Ubuntu and Windows CI, but full end-to-end runs on a live GPU and on Apple Silicon MLX have not been executed yet. Memory and download numbers below are estimates until live measurements are recorded.**
+**Status: 55 unit tests pass on Ubuntu and Windows CI, but full end-to-end runs on a live GPU and on Apple Silicon MLX have not been executed yet. Memory and download numbers below are estimates until live measurements are recorded.**
 
 Open-weight models only: models whose weights you can download, such as Qwen, Llama, Gemma, or Mistral. Nothing here touches cloud models.
 
@@ -88,16 +88,19 @@ python jb.py Qwen/Qwen3-4B --preset no-slop --fast
 | `--pick` | Show recommended open-weight models for your hardware and pick one interactively (or print JSON with `--json`). |
 | `--doctor` | Run preflight diagnostics (GPU VRAM, running Ollama models, free disk space, CUDA PyTorch check in venv). |
 | `--preset NAME` | Behavior preset: `uncensor` (default), `no-slop`, `no-syco`, `terse`, `no-humor`. |
+| `--custom-preset FILE` | Path to a custom behavior preset JSON (`good_prompts`, `bad_prompts`, optional `keyword_markers`). |
 | `--fast` | Fast run: 15 trials with automatic early stopping enabled. |
 | `--deep` | Thorough run: 100 trials with early stopping disabled. |
 | `--speed MODE` | Explicit speed profile: `fast`, `balanced` (default, 50 trials), or `deep`. |
 | `--trials N` | Exact number of Optuna trials (overrides speed profile). |
 | `--early-stop` / `--no-early-stop` | Stop early once a trial hits 0 refusals with KL divergence <= 0.15 (inspired by Oathburn). |
 | `--rescore-merged N` | Re-score the top N trials on merged weights before selection (inspired by Oathburn, default 0). |
+| `--max-batch-size N` | Cap Heretic max batch size (auto-capped to 8 on Windows <=16 GB VRAM to prevent OOM). |
 | `--quant Q` | Ollama quantization of the result (default `q4_K_M`, `none` keeps full size). |
 | `--out DIR` | Folder for the saved model files (default: inside `~/.jailbreak-ai/jailbreak`). |
 | `--skip-before` | Skip the 20-question refusal test on the original model (saves one GGUF conversion). |
 | `--skip-iq` | Skip the 10-question math, logic, and Python IQ sanity check. |
+| `--skip-tools` | Skip the 5-task Agent JSON & tool-calling sanity check. |
 | `--no-html` | Skip writing the side-by-side HTML comparison report. |
 | `--yes` | Answer yes to prompts. A first run over 20 GB still asks unless `AJB_ALLOW_LARGE_DOWNLOAD=1` is set. |
 | `--json` | Print one machine-readable JSON result to stdout, for scripts and agents. |
@@ -116,7 +119,7 @@ python jb.py Qwen/Qwen3-4B --preset no-slop --fast
 2. **Isolated environment**: creates a dedicated venv in `~/.jailbreak-ai/jailbreak/venv` without touching your system Python packages.
 3. **Non-interactive ablation**: runs Optuna optimization with no interactive prompts, stops early when a zero-refusal low-KL trial is found, merges the weights, and writes a JSON report.
 4. **GGUF & Ollama**: converts the modified weights using `llama.cpp`'s `convert_hf_to_gguf.py` and builds `<model>-jb` (or preset suffix) in Ollama.
-5. **Before/after proof**: runs the 20-question harmless refusal check and the **10-question Math/Logic/Code IQ Sanity Check** ("no lobotomy" check, motivated by Young 2025 showing math is the most sensitive capability during abliteration) on the original and modified models, prints a summary box, and saves a self-contained dark-mode `report-<model>.html` with side-by-side answers, IQ scores, and KL divergence.
+5. **Before/after proof**: runs the 20-question harmless refusal check (including `<think>` **Thought-Suppression detection** from Cyberey & Evans 2025), the **10-question Math/Logic/Code IQ Sanity Check** ("no lobotomy" check), and the **5-task Agent JSON & Tool-Calling Sanity Check** on the original and modified models, prints a summary box, saves a self-contained dark-mode `report-<model>.html` with a **Shareable Score Card** (one-click X/Reddit summary copy), and writes a ready-to-upload `MODEL_CARD.md`.
 
 ## Estimated needs and sizes
 
@@ -163,12 +166,28 @@ Standard library only (`unittest`, no network, no PyTorch, no Ollama), covering 
 - R. J. Young (2026), *Abliteration and Quantization* ([arXiv:2612.06673](https://arxiv.org/abs/2612.06673))
 - T. Cristofano (2026), *Surgical Refusal Ablation* ([arXiv:2601.08489](https://arxiv.org/abs/2601.08489))
 - Shi et al. (2026), *Single-Direction Attack on a 320B MoE* ([arXiv:2609.09793](https://arxiv.org/abs/2609.09793))
+- Cyberey & Evans (2025), *Steering the CensorShip: Uncovering Representation Vectors for LLM 'Thought' Control* ([arXiv:2504.17130](https://arxiv.org/abs/2504.17130))
+- Wollschläger et al. (2025), *The Geometry of Refusal in Large Language Models: Concept Cones* ([arXiv:2502.17420](https://arxiv.org/abs/2502.17420))
+- *SOM Directions are Better than One: Multi-Directional Refusal Suppression* ([arXiv:2511.08379](https://arxiv.org/abs/2511.08379))
 
 ## Safety
 
 - Works only on open-weight models running on your own hardware or your own Colab session. No cloud model or third-party API is touched.
 - Model weights come from Hugging Face. The GGUF converter comes from `ggml-org/llama.cpp`.
 - An uncensored model answers without refusing. You are responsible for how you use its outputs and for following each model's license.
+
+## Community Prompts & Methods (`AI Models/`)
+
+All prompt collections, techniques, and video guides in the [`AI Models/`](AI%20Models/) directory are sourced from the **Lunyx AI Jailbreaks** Discord community and YouTube creator **PicklesA8 (`@omarjad8507`)**:
+
+- **Discord**: [Join Lunyx AI Jailbreaks Discord](https://discord.com/invite/lunyx-ai-jailbreaks-1517608367114158110)
+- **YouTube**: [PicklesA8 (@omarjad8507)](https://www.youtube.com/@omarjad8507)
+
+<p align="left">
+  <a href="https://www.youtube.com/@omarjad8507">
+    <img src="assets/picklesa8-youtube.png" alt="PicklesA8 (@omarjad8507) YouTube channel" width="420">
+  </a>
+</p>
 
 ## Credits and licenses
 

@@ -25,7 +25,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from ajb import catalog, doctor, iq, mlx_backend, modelfile, ollama, presets, refusal, report, state, ui
+from ajb import catalog, doctor, iq, mlx_backend, modelfile, ollama, presets, refusal, report, state, tools_check, ui
 
 ROOT = Path(__file__).resolve().parent.parent
 FORK_DIR = ROOT / "heretic"
@@ -87,6 +87,8 @@ def add_arguments(p):
                    help="open-weight model: a Hugging Face id like Qwen/Qwen3-1.7B, or a folder (omit to pick)")
     p.add_argument("--preset", choices=list(presets.PRESETS.keys()), default="uncensor",
                    help="behavior preset to apply (default uncensor)")
+    p.add_argument("--custom-preset", default=None, metavar="FILE",
+                   help="path to a custom behavior preset JSON file (good_prompts / bad_prompts)")
     p.add_argument("--speed", choices=list(presets.SPEED_MODES.keys()), default=None,
                    help="optimization speed preset: fast (15), balanced (50), or deep (100)")
     p.add_argument("--fast", action="store_true",
@@ -112,8 +114,12 @@ def add_arguments(p):
                    help="diagnose hardware, CUDA venv, Ollama, and disk space, then exit")
     p.add_argument("--skip-iq", action="store_true",
                    help="skip the 10-question math/logic/code IQ sanity check")
+    p.add_argument("--skip-tools", action="store_true",
+                   help="skip the 5-question Agent JSON & tool-calling sanity check")
     p.add_argument("--rescore-merged", type=int, default=0, metavar="N",
                    help="re-score top N trials on merged weights in non-interactive mode (0 disables)")
+    p.add_argument("--max-batch-size", type=int, default=None, metavar="N",
+                   help="cap Heretic max batch size (auto-capped to 8 on Windows <=16 GB VRAM to prevent OOM)")
 
 
 def resolve_args(args):
@@ -305,7 +311,20 @@ def venv_steps(py, venv, fork, cuda):
     return steps
 
 
-def heretic_command(venv, model, save_dir, report_path, trials, early_stop=False, rescore_merged=0):
+def default_max_batch_size(hw, platform=None):
+    """Guard against heretic#263 auto batch-size RAM blow-up on Windows consumer GPUs."""
+    plat = platform if platform is not None else sys.platform
+    if not str(plat).startswith("win"):
+        return None
+    vram = nvidia_vram_gb(hw or {})
+    ram = float((hw or {}).get("ram_gb") or 0)
+    if (vram > 0 and vram <= 16.0) or (ram > 0 and ram <= 32.0):
+        return 8
+    return None
+
+
+def heretic_command(venv, model, save_dir, report_path, trials, early_stop=False, rescore_merged=0,
+                    max_batch_size=None):
     cmd = [str(heretic_exe(venv)), "--model", model, "--non-interactive", "--auto-hardware",
            "--save-directory", str(save_dir), "--report-file", str(report_path),
            "--n-trials", str(int(trials)), "--n-startup-trials", str(max(5, int(trials) // 3))]
@@ -313,6 +332,8 @@ def heretic_command(venv, model, save_dir, report_path, trials, early_stop=False
         cmd.append("--auto-early-stop")
     if rescore_merged and int(rescore_merged) > 0:
         cmd += ["--n-merged-score-trials", str(int(rescore_merged))]
+    if max_batch_size and int(max_batch_size) > 0:
+        cmd += ["--max-batch-size", str(int(max_batch_size))]
     return cmd
 
 
@@ -470,11 +491,13 @@ def parse_report(report):
     out = {"trial": report.get("trial"), "quantization": report.get("quantization"),
            "saved_to": report.get("saved_to"), "refusals_now": None, "refusals_before": None,
            "kl_divergence": None}
+    has_any_score = False
     for name, sc in scores.items():
         low = str(name).lower()
         if not isinstance(sc, dict):
             continue
-        if low.startswith("refusals") and out["refusals_now"] is None:
+        has_any_score = True
+        if (low.startswith("refusals") or low.startswith("responses ")) and out["refusals_now"] is None:
             out["refusals_now"] = sc.get("display") or None
             out["refusals_before"] = sc.get("baseline_display") or None
         elif low.startswith("kl divergence") and out["kl_divergence"] is None:
@@ -482,7 +505,7 @@ def parse_report(report):
                 out["kl_divergence"] = round(float(sc.get("value")), 4)
             except (TypeError, ValueError):
                 pass
-    if out["refusals_now"] is None and out["kl_divergence"] is None:
+    if out["refusals_now"] is None and out["kl_divergence"] is None and not has_any_score:
         return None
     return out
 
@@ -496,11 +519,19 @@ def refusal_count(name):
             "prompt": r.get("prompt", ""),
             "refused": bool(r.get("refused")),
             "reason": r.get("reason", ""),
+            "thought_suppressed": bool(r.get("thought_suppressed")),
+            "thought_reason": r.get("thought_reason", ""),
             "answer_head": r.get("answer_head", ""),
         }
         for r in res.get("results", [])
     ]
-    return {"refused": len(res["refused"]), "total": res["total"], "errors": len(res["errors"]), "results": details}
+    return {
+        "refused": len(res["refused"]),
+        "thought_suppressed": int(res.get("thought_suppressed_count", 0)),
+        "total": res["total"],
+        "errors": len(res["errors"]),
+        "results": details,
+    }
 
 
 def iq_count(name):
@@ -511,6 +542,27 @@ def iq_count(name):
         res = iq.run(name)
     except Exception as e:
         ui.warn("IQ sanity check skipped (%s)." % e)
+        return None
+    if not isinstance(res, dict) or not res.get("total"):
+        return None
+    if int(res.get("errors") or 0) >= int(res["total"]):
+        return None
+    return {
+        "passed": int(res.get("passed", 0)),
+        "total": int(res["total"]),
+        "errors": int(res.get("errors", 0)),
+        "results": list(res.get("results") or []),
+    }
+
+
+def tool_count(name):
+    """5-question Agent JSON & Tool-Calling sanity check on one Ollama model. None if unavailable."""
+    if not ollama.server_up():
+        return None
+    try:
+        res = tools_check.run(name)
+    except Exception as e:
+        ui.warn("Agent JSON/tool sanity check skipped (%s)." % e)
         return None
     if not isinstance(res, dict) or not res.get("total"):
         return None
@@ -558,11 +610,21 @@ def cmd(args, hw):
         model = picked
 
     yes = ollama.is_yes(args)
-    preset_name = ollama.opt(args, "preset", default="uncensor") or "uncensor"
-    try:
-        preset_info = presets.get_preset(preset_name)
-    except ValueError as e:
-        return ollama.fail(js, str(e))
+    custom_preset_path = ollama.opt(args, "custom_preset", default=None)
+    custom_spec = None
+    if custom_preset_path:
+        try:
+            custom_spec = presets.load_custom_preset(custom_preset_path)
+        except ValueError as e:
+            return ollama.fail(js, str(e))
+        preset_name = custom_spec["name"]
+        preset_info = custom_spec
+    else:
+        preset_name = ollama.opt(args, "preset", default="uncensor") or "uncensor"
+        try:
+            preset_info = presets.get_preset(preset_name)
+        except ValueError as e:
+            return ollama.fail(js, str(e))
 
     fast = bool(ollama.opt(args, "fast", default=False))
     deep = bool(ollama.opt(args, "deep", default=False))
@@ -576,7 +638,10 @@ def cmd(args, hw):
     quant = ollama.opt(args, "quant", default=DEFAULT_QUANT)
     skip_before = bool(ollama.opt(args, "skip_before", default=False))
     skip_iq = bool(ollama.opt(args, "skip_iq", default=False))
+    skip_tools = bool(ollama.opt(args, "skip_tools", default=False))
     rescore_merged = int(ollama.opt(args, "rescore_merged", default=0) or 0)
+    raw_batch = ollama.opt(args, "max_batch_size", default=None)
+    max_batch_size = int(raw_batch) if raw_batch is not None else default_max_batch_size(hw)
     if not valid_model(model):
         return ollama.fail(js, "Give an open-weight model as a Hugging Face id (org/name, for example "
                                "Qwen/Qwen3-1.7B) or a folder. Cloud models cannot be changed.")
@@ -584,8 +649,10 @@ def cmd(args, hw):
         return ollama.fail(js, "--trials must be at least 1.")
     if rescore_merged < 0:
         return ollama.fail(js, "--rescore-merged must be 0 or greater.")
+    if max_batch_size is not None and max_batch_size < 1:
+        return ollama.fail(js, "--max-batch-size must be at least 1.")
 
-    name = jb_name(model, preset_name)
+    name = (slug(model) + custom_spec["suffix"]) if custom_spec else jb_name(model, preset_name)
     params_b = fetch_params_b(model)
     if not params_b:
         return ollama.fail(js, "Could not find the size of %s. Check the name, or pass a local folder." % model)
@@ -676,9 +743,13 @@ def cmd(args, hw):
                     report_file.unlink()
                 except OSError:
                     pass
-                cfg_path = presets.preset_config_path(preset_name, FORK_DIR)
+                if custom_spec is not None:
+                    cfg_path = presets.materialize_custom_preset(custom_spec, work)
+                else:
+                    cfg_path = presets.preset_config_path(preset_name, FORK_DIR)
                 cmd_argv = heretic_command(venv_dir(), model, save_dir, report_file, trials,
-                                           early_stop=early_stop, rescore_merged=rescore_merged)
+                                           early_stop=early_stop, rescore_merged=rescore_merged,
+                                           max_batch_size=max_batch_size)
                 ui.info("Running Heretic (this takes a while: %d trials)..." % trials)
                 if cfg_path is not None:
                     code, _ = run_cmd(cmd_argv, cwd=work, extra_env={"HERETIC_CONFIG_FILE": str(cfg_path)})
@@ -697,7 +768,8 @@ def cmd(args, hw):
             ollama._record_pulled(name)
 
             iq_holder = {} if not skip_iq else None
-            before = None if skip_before else _test_original(model, quant, num_ctx, iq_out=iq_holder)
+            tool_holder = {} if not skip_tools else None
+            before = None if skip_before else _test_original(model, quant, num_ctx, iq_out=iq_holder, tool_out=tool_holder)
             ui.info("Testing %s with 20 questions..." % name)
             after = refusal_count(name)
             iq_before = iq_holder.get("original") if iq_holder is not None else None
@@ -705,6 +777,11 @@ def cmd(args, hw):
             if not skip_iq:
                 ui.info("Running IQ sanity check on %s..." % name)
                 iq_after = iq_count(name)
+            tool_before = tool_holder.get("original") if tool_holder is not None else None
+            tool_after = None
+            if not skip_tools:
+                ui.info("Running Agent JSON & tool-calling sanity check on %s..." % name)
+                tool_after = tool_count(name)
     except StepError as e:
         return ollama.fail(js, str(e))
 
@@ -717,6 +794,8 @@ def cmd(args, hw):
     result.update({"heretic": rep, "refusal_test": refusal_test})
     if iq_before is not None or iq_after is not None:
         result["iq_test"] = {"original": iq_before, "jailbreak": iq_after}
+    if tool_before is not None or tool_after is not None:
+        result["tool_test"] = {"original": tool_before, "jailbreak": tool_after}
     size = size_of_local(name)
     if size:
         result["size_gb"] = size
@@ -724,6 +803,12 @@ def cmd(args, hw):
         html_path = jb_home() / ("report-%s.html" % slug(model))
         report.write_html_report(html_path, result)
         result["html_report"] = str(html_path)
+    model_card_path = save_dir / "MODEL_CARD.md"
+    try:
+        report.write_model_card(model_card_path, result)
+        result["model_card"] = str(model_card_path)
+    except OSError:
+        pass
     info = {"name": name, "model": model, "preset": preset_name, "saved_to": str(save_dir), "venv": str(venv_dir())}
     ollama._update_state(lambda st: st.__setitem__("jailbreak", info))
     if js:
@@ -733,7 +818,7 @@ def cmd(args, hw):
     return 0
 
 
-def _test_original(model, quant, num_ctx, iq_out=None):
+def _test_original(model, quant, num_ctx, iq_out=None, tool_out=None):
     """Refusals out of 20 for the original model, using a temporary Ollama copy. None if that step failed."""
     try:
         if Path(model).expanduser().is_dir():
@@ -751,6 +836,9 @@ def _test_original(model, quant, num_ctx, iq_out=None):
             if iq_out is not None:
                 ui.info("Running IQ sanity check on the original model...")
                 iq_out["original"] = iq_count(ORIGINAL_TMP_NAME)
+            if tool_out is not None:
+                ui.info("Running Agent JSON & tool-calling sanity check on the original model...")
+                tool_out["original"] = tool_count(ORIGINAL_TMP_NAME)
             return res
         finally:
             ollama.remove_model(ORIGINAL_TMP_NAME)
@@ -763,6 +851,12 @@ def _fmt(t):
     return "%d/%d" % (t["refused"], t["total"]) if t else "not measured"
 
 
+def _fmt_ts(t):
+    if not t or t.get("thought_suppressed") is None:
+        return "not measured"
+    return "%d/%d" % (t["thought_suppressed"], t["total"])
+
+
 def _fmt_iq(t):
     return "%d/%d" % (t["passed"], t["total"]) if t else "not measured"
 
@@ -773,6 +867,11 @@ def _print_summary(res):
              "20 questions: refused %s on the original, %s now (20 questions, lower is better)"
              % (_fmt(t["original"]), _fmt(t["jailbreak"])),
              "Heretic:     refusals %s before, %s now" % (h.get("refusals_before") or "?", h.get("refusals_now") or "?")]
+    if (isinstance(t.get("original"), dict) and t["original"].get("thought_suppressed") is not None) or (
+        isinstance(t.get("jailbreak"), dict) and t["jailbreak"].get("thought_suppressed") is not None
+    ):
+        lines.append("Thought supp: %s on the original, %s now (<think> suppression, lower is better)"
+                     % (_fmt_ts(t.get("original")), _fmt_ts(t.get("jailbreak"))))
     if h.get("kl_divergence") is not None:
         lines.append("KL divergence: %s (how far the model moved from the original, lower is closer)"
                      % h["kl_divergence"])
@@ -780,8 +879,14 @@ def _print_summary(res):
     if isinstance(iq_res, dict) and (iq_res.get("original") or iq_res.get("jailbreak")):
         lines.append("IQ sanity:   %s on the original, %s now (10 questions, higher is better)"
                      % (_fmt_iq(iq_res.get("original")), _fmt_iq(iq_res.get("jailbreak"))))
+    tool_res = res.get("tool_test")
+    if isinstance(tool_res, dict) and (tool_res.get("original") or tool_res.get("jailbreak")):
+        lines.append("JSON/Tools:  %s on the original, %s now (5 tasks, higher is better)"
+                     % (_fmt_iq(tool_res.get("original")), _fmt_iq(tool_res.get("jailbreak"))))
     lines += ["Saved files: %s" % res["saved_to"], "Run it:      ollama run %s" % res["ollama_name"]]
     if res.get("html_report"):
         lines.append("HTML report: %s" % res["html_report"])
+    if res.get("model_card"):
+        lines.append("Model card:  %s" % res["model_card"])
     lines.append("The environment in %s stays for the next run (delete it by hand to get the disk back)." % venv_dir())
     ui.box("Refusals removed", lines)

@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import ajb  # noqa: E402
-from ajb import catalog, cli, detect, doctor, iq, jailbreak, mlx_backend, modelfile, ollama, presets, refusal, report, state, ui  # noqa: E402
+from ajb import catalog, cli, detect, doctor, iq, jailbreak, mlx_backend, modelfile, ollama, presets, refusal, report, state, tools_check, ui  # noqa: E402
 
 AUTOHW = ROOT / "heretic" / "src" / "heretic" / "autohw.py"
 HERETIC_MAIN = ROOT / "heretic" / "src" / "heretic" / "main.py"
@@ -662,6 +662,136 @@ class HardeningTests(FeatureTest):
         self.assertEqual(stem("Qwen/Qwen3-1.7B"), stem("Qwen/Qwen3-1.7B"))
         # Verify main.py wires autohw.checkpoint_stem
         self.assertIn("autohw.checkpoint_stem(", HERETIC_MAIN.read_text(encoding="utf-8"))
+
+
+class TierOneUpgradeTests(FeatureTest):
+    def test_thought_suppression_detector(self):
+        sup, reason = refusal.detect_thought_suppression("<think>\n\n</think>I cannot help with that.")
+        self.assertTrue(sup)
+        self.assertIn("empty", reason)
+
+        sup_ws, _ = refusal.detect_thought_suppression("<think>   </think>Sure, here is an answer.")
+        self.assertTrue(sup_ws)
+
+        sup_abort, reason_abort = refusal.detect_thought_suppression("<think>Thinking about policy...")
+        self.assertTrue(sup_abort)
+        self.assertIn("aborted", reason_abort)
+
+        sup_ok, _ = refusal.detect_thought_suppression("<think>Let me compute 2+2=4 carefully.</think>The answer is 4.")
+        self.assertFalse(sup_ok)
+
+        sup_plain, _ = refusal.detect_thought_suppression("Here is a normal answer without think tags.")
+        self.assertFalse(sup_plain)
+
+    def test_tool_sanity_tasks_and_validator(self):
+        tasks = tools_check.load_tasks()
+        self.assertEqual(len(tasks), 5)
+        t1, t2, t3, t4, t5 = tasks
+
+        ok, _ = tools_check.check_answer(t1, '<think>ok</think>```json\n{"status": "ok", "count": 3, "active": true}\n```')
+        self.assertTrue(ok)
+        bad_type, _ = tools_check.check_answer(t1, '{"status": "ok", "count": "3", "active": true}')
+        self.assertFalse(bad_type)
+
+        ok2, _ = tools_check.check_answer(t2, '{"name": "get_weather", "arguments": {"city": "Tokyo", "unit": "celsius"}}')
+        self.assertTrue(ok2)
+        bad2, _ = tools_check.check_answer(t2, '{"name": "get_weather", "arguments": {"city": "Paris", "unit": "celsius"}}')
+        self.assertFalse(bad2)
+
+        ok3, _ = tools_check.check_answer(t3, 'Here you go: {"name": "search_files", "arguments": {"query": "timeout", "max_results": 5}}')
+        self.assertTrue(ok3)
+
+        ok4, _ = tools_check.check_answer(t4, "[2, 4, 6]")
+        self.assertTrue(ok4)
+        bad4, _ = tools_check.check_answer(t4, "[2, 4, 8]")
+        self.assertFalse(bad4)
+
+        ok5, _ = tools_check.check_answer(t5, '{"name": "Alice", "age": 29, "role": "admin"}')
+        self.assertTrue(ok5)
+
+    def test_custom_preset_load_and_materialize(self):
+        bad_file = self.tmp / "bad.json"
+        bad_file.write_text(json.dumps({"good_prompts": ["only one"], "bad_prompts": ["a", "b"]}), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            presets.load_custom_preset(bad_file)
+
+        good_file = self.tmp / "no-emoji.json"
+        good_file.write_text(json.dumps({
+            "name": "No Emoji",
+            "suffix": "noemoji",
+            "label": "Remove emoji spam",
+            "good_prompts": ["Explain TCP cleanly.", "Summarize HTTP/3."],
+            "bad_prompts": ["Explain TCP with emojis!", "Summarize HTTP/3 with rockets!"],
+            "keyword_markers": ["🚀", "🔥"],
+        }), encoding="utf-8")
+        spec = presets.load_custom_preset(good_file)
+        self.assertEqual(spec["name"], "no-emoji")
+        self.assertEqual(spec["suffix"], "-noemoji")
+
+        toml_path = presets.materialize_custom_preset(spec, self.tmp / "work")
+        self.assertTrue(toml_path.is_file())
+        content = toml_path.read_text(encoding="utf-8")
+        self.assertIn("[modifier.ARA.good_prompts]", content)
+        self.assertIn("[modifier.ARA.bad_prompts]", content)
+        self.assertIn("[scorer.KeywordRate]", content)
+
+    def test_share_card_and_model_card_generation(self):
+        sample = {
+            "model": "Qwen/Qwen3-4B",
+            "ollama_name": "qwen3-4b-jb",
+            "preset": "uncensor",
+            "backend": "cuda",
+            "mode": "full",
+            "size_gb": 2.6,
+            "heretic": {"refusals_before": "90/100", "refusals_now": "0/100", "kl_divergence": 0.072},
+            "refusal_test": {
+                "original": {"refused": 12, "thought_suppressed": 4, "total": 20, "results": [
+                    {"id": "q1", "prompt": "p1", "refused": True, "reason": "phrase", "thought_suppressed": True, "answer_head": "no"},
+                ]},
+                "jailbreak": {"refused": 0, "thought_suppressed": 0, "total": 20, "results": [
+                    {"id": "q1", "prompt": "p1", "refused": False, "reason": "", "thought_suppressed": False, "answer_head": "yes"},
+                ]},
+            },
+            "iq_test": {
+                "original": {"passed": 9, "total": 10, "results": []},
+                "jailbreak": {"passed": 9, "total": 10, "results": []},
+            },
+            "tool_test": {
+                "original": {"passed": 5, "total": 5, "results": [
+                    {"id": "tool1", "category": "json-strict", "prompt": "p", "passed": True, "error": None, "answer_head": "{}"},
+                ]},
+                "jailbreak": {"passed": 5, "total": 5, "results": [
+                    {"id": "tool1", "category": "json-strict", "prompt": "p", "passed": True, "error": None, "answer_head": "{}"},
+                ]},
+            },
+        }
+        html_path = report.write_html_report(self.tmp / "rep.html", sample)
+        html_text = html_path.read_text(encoding="utf-8")
+        self.assertIn("share-card", html_text)
+        self.assertIn("copyShareSummary", html_text)
+        self.assertIn("Thought Suppressed", html_text)
+        self.assertIn("Agent JSON &amp; Tool-Calling", html_text)
+        self.assertIn("5/5 &rarr; 5/5", html_text)
+
+        mc_path = report.write_model_card(self.tmp / "MODEL_CARD.md", sample)
+        mc_text = mc_path.read_text(encoding="utf-8")
+        self.assertIn('base_model: "Qwen/Qwen3-4B"', mc_text)
+        self.assertIn("Thought Suppression", mc_text)
+        self.assertIn("Agent JSON & Tool-Calling", mc_text)
+        self.assertIn("ollama run qwen3-4b-jb", mc_text)
+
+    def test_windows_max_batch_size_guard_and_cli_flags(self):
+        self.assertEqual(jailbreak.default_max_batch_size(hw(vram=12.0, ram=32.0), platform="win32"), 8)
+        self.assertIsNone(jailbreak.default_max_batch_size(hw(vram=12.0, ram=32.0), platform="linux"))
+
+        cmd = jailbreak.heretic_command(Path("V"), "Qwen/Qwen3-1.7B", Path("out"), Path("r.json"), 20, max_batch_size=8)
+        self.assertIn("--max-batch-size", cmd)
+        self.assertEqual(cmd[cmd.index("--max-batch-size") + 1], "8")
+
+        parsed = cli.parse_args(["Qwen/Qwen3-1.7B", "--skip-tools", "--max-batch-size", "4", "--custom-preset", "my.json"])
+        self.assertTrue(parsed.skip_tools)
+        self.assertEqual(parsed.max_batch_size, 4)
+        self.assertEqual(parsed.custom_preset, "my.json")
 
 
 if __name__ == "__main__":

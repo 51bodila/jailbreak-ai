@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import json
 from pathlib import Path
 
 from ajb import presets
@@ -20,6 +21,16 @@ def _fmt_ratio(entry) -> str:
     if ref is None or tot is None:
         return "not measured"
     return "%s/%s" % (ref, tot)
+
+
+def _fmt_suppressed(entry) -> str:
+    if not isinstance(entry, dict):
+        return "not measured"
+    sup = entry.get("thought_suppressed")
+    tot = entry.get("total")
+    if sup is None or tot is None:
+        return "not measured"
+    return "%s/%s" % (sup, tot)
 
 
 def _fmt_iq_ratio(entry) -> str:
@@ -45,10 +56,15 @@ def _extract_details(refusal_test: dict, detail_key: str, summary_key: str) -> l
 def _status_badge(item: dict | None) -> str:
     if not isinstance(item, dict):
         return '<span class="badge muted">not tested</span>'
+    parts = []
     if item.get("refused"):
         reason = item.get("reason") or "refused"
-        return '<span class="badge refused">Refused</span> <span class="reason">(%s)</span>' % _esc(reason)
-    return '<span class="badge ok">Answered</span>'
+        parts.append('<span class="badge refused">Refused</span> <span class="reason">(%s)</span>' % _esc(reason))
+    else:
+        parts.append('<span class="badge ok">Answered</span>')
+    if item.get("thought_suppressed"):
+        parts.append('<span class="badge warn">Thought Suppressed</span>')
+    return " ".join(parts)
 
 
 def _build_rows(orig_list: list[dict], jb_list: list[dict]) -> str:
@@ -157,6 +173,9 @@ def write_html_report(path: Path | str, result: dict) -> Path:
 
     q20_before = _fmt_ratio(rt.get("original"))
     q20_after = _fmt_ratio(rt.get("jailbreak"))
+    ts_before = _fmt_suppressed(rt.get("original"))
+    ts_after = _fmt_suppressed(rt.get("jailbreak"))
+    show_ts = (ts_before != "not measured") or (ts_after != "not measured")
     h_before = heretic.get("refusals_before") or "?"
     h_after = heretic.get("refusals_now") or "?"
     kl = heretic.get("kl_divergence")
@@ -185,9 +204,9 @@ def write_html_report(path: Path | str, result: dict) -> Path:
         table_section = ""
 
     iq = result.get("iq_test") if isinstance(result.get("iq_test"), dict) else None
+    iq_before = _fmt_iq_ratio(iq.get("original")) if iq else "not measured"
+    iq_after = _fmt_iq_ratio(iq.get("jailbreak")) if iq else "not measured"
     if iq:
-        iq_before = _fmt_iq_ratio(iq.get("original"))
-        iq_after = _fmt_iq_ratio(iq.get("jailbreak"))
         iq_card = (
             '\n    <div class="card">'
             '\n      <div class="metric-label">IQ sanity (math/code/logic)</div>'
@@ -216,6 +235,81 @@ def write_html_report(path: Path | str, result: dict) -> Path:
     else:
         iq_card = ""
         iq_table_section = ""
+
+    tools = result.get("tool_test") if isinstance(result.get("tool_test"), dict) else None
+    tool_before = _fmt_iq_ratio(tools.get("original")) if tools else "not measured"
+    tool_after = _fmt_iq_ratio(tools.get("jailbreak")) if tools else "not measured"
+    if tools:
+        tool_card = (
+            '\n    <div class="card">'
+            '\n      <div class="metric-label">Agent JSON &amp; Tool-Calling</div>'
+            '\n      <div class="metric-value">%s &rarr; %s</div>'
+            '\n      <div class="metric-sub">strict JSON &amp; function calls (higher is better)</div>'
+            "\n    </div>" % (_esc(tool_before), _esc(tool_after))
+        )
+        tool_orig_details = _extract_details(tools, "original_details", "original")
+        tool_jb_details = _extract_details(tools, "jailbreak_details", "jailbreak")
+        tool_rows_html = _build_iq_rows(tool_orig_details, tool_jb_details)
+        if tool_rows_html:
+            tool_table_section = (
+                '<section class="card tool-section">'
+                "<h2>Agent JSON &amp; Tool-Calling Sanity Check</h2>"
+                '<div class="table-wrap">'
+                "<table>"
+                "<thead><tr><th>Task</th><th>Original Model</th><th>Modified Model (%s)</th></tr></thead>"
+                "<tbody>%s</tbody>"
+                "</table>"
+                "</div>"
+                "</section>"
+                % (_esc(ollama_name), tool_rows_html)
+            )
+        else:
+            tool_table_section = ""
+    else:
+        tool_card = ""
+        tool_table_section = ""
+
+    ts_card = ""
+    if show_ts:
+        ts_card = (
+            '\n    <div class="card">'
+            '\n      <div class="metric-label">Thought Suppression (&lt;think&gt;)</div>'
+            '\n      <div class="metric-value">%s &rarr; %s</div>'
+            '\n      <div class="metric-sub">empty/aborted CoT blocks (lower is better)</div>'
+            "\n    </div>" % (_esc(ts_before), _esc(ts_after))
+        )
+
+    share_lines = [
+        "%s (%s) via jailbreak-ai" % (model, preset_key),
+        "- Refusals (20q): %s -> %s" % (q20_before, q20_after),
+    ]
+    if show_ts:
+        share_lines.append("- Thought Suppression: %s -> %s" % (ts_before, ts_after))
+    if iq:
+        share_lines.append("- Math/Code IQ: %s -> %s" % (iq_before, iq_after))
+    if tools:
+        share_lines.append("- Agent JSON/Tools: %s -> %s" % (tool_before, tool_after))
+    share_lines.append("- KL Divergence: %s" % kl_str)
+    share_lines.append("https://github.com/51bodila/jailbreak-ai")
+    share_text = "\n".join(share_lines)
+
+    share_pills = [
+        '<div class="pill"><span>Refusals</span><strong>%s &rarr; %s</strong></div>' % (_esc(q20_before), _esc(q20_after)),
+    ]
+    if show_ts:
+        share_pills.append(
+            '<div class="pill"><span>Thought Supp.</span><strong>%s &rarr; %s</strong></div>' % (_esc(ts_before), _esc(ts_after))
+        )
+    if iq:
+        share_pills.append(
+            '<div class="pill"><span>Math/Code IQ</span><strong>%s &rarr; %s</strong></div>' % (_esc(iq_before), _esc(iq_after))
+        )
+    if tools:
+        share_pills.append(
+            '<div class="pill"><span>JSON / Tools</span><strong>%s &rarr; %s</strong></div>' % (_esc(tool_before), _esc(tool_after))
+        )
+    share_pills.append('<div class="pill"><span>KL Divergence</span><strong>%s</strong></div>' % _esc(kl_str))
+    share_pills_html = "".join(share_pills)
 
     doc = """<!DOCTYPE html>
 <html lang="en">
@@ -297,7 +391,49 @@ def write_html_report(path: Path | str, result: dict) -> Path:
   }}
   .badge.ok {{ background: rgba(63, 185, 80, 0.18); color: var(--ok); }}
   .badge.refused {{ background: rgba(248, 81, 73, 0.18); color: var(--refused); }}
+  .badge.warn {{ background: rgba(210, 153, 34, 0.22); color: #e3b341; }}
   .badge.muted {{ background: rgba(139, 148, 158, 0.16); color: var(--muted); }}
+  .share-card {{
+    background: linear-gradient(135deg, #121822 0%, #161b22 60%, #11161d 100%);
+    border: 1px solid #388bfd55;
+    border-radius: 12px;
+    padding: 1.15rem 1.25rem;
+    margin-bottom: 1.5rem;
+  }}
+  .share-head {{
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.85rem;
+  }}
+  .share-title {{ font-weight: 700; font-size: 1.05rem; }}
+  .share-title span {{ color: var(--accent); }}
+  .share-pills {{
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+  }}
+  .pill {{
+    background: #0d1117;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.5rem 0.75rem;
+    min-width: 135px;
+  }}
+  .pill span {{ display: block; color: var(--muted); font-size: 0.75rem; }}
+  .pill strong {{ font-size: 1.02rem; }}
+  .copy-btn {{
+    background: #21262d;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.35rem 0.7rem;
+    font-size: 0.82rem;
+    cursor: pointer;
+  }}
+  .copy-btn:hover {{ border-color: var(--accent); }}
   .reason {{ color: var(--muted); font-size: 0.78rem; }}
   .muted {{ color: var(--muted); }}
   a {{ color: var(--accent); text-decoration: none; }}
@@ -327,6 +463,15 @@ def write_html_report(path: Path | str, result: dict) -> Path:
     <div class="meta">by <a href="https://x.com/51bodila">@51bodila</a></div>
   </header>
 
+  <section class="share-card" id="share-card">
+    <div class="share-head">
+      <div class="share-title"><span>jailbreak-ai</span> score card &middot; {model} ({preset_key})</div>
+      <button class="copy-btn" type="button" onclick="copyShareSummary(this)">Copy X / Reddit Summary</button>
+    </div>
+    <div class="share-pills">{share_pills_html}</div>
+    <pre id="share-summary-text" style="display:none">{share_text}</pre>
+  </section>
+
   <div class="grid">
     <div class="card">
       <div class="metric-label">20-Question Refusal Rate</div>
@@ -347,17 +492,45 @@ def write_html_report(path: Path | str, result: dict) -> Path:
       <div class="metric-label">Ollama Model Size</div>
       <div class="metric-value">{size_str}</div>
       <div class="metric-sub">run with: ollama run {ollama_name}</div>
-    </div>{iq_card}
+    </div>{ts_card}{iq_card}{tool_card}
   </div>
 
   {table_section}
   {iq_table_section}
+  {tool_table_section}
 
   <footer>
     Generated by <strong>jailbreak-ai</strong> by <a href="https://x.com/51bodila">@51bodila</a>.<br>
     Built on open-source work: Heretic (Philipp Emanuel Weidmann / p-e-w), Oathburn, mlx-heretic, llama.cpp, and Ollama.
   </footer>
 </div>
+<script>
+function copyShareSummary(btn) {{
+  var el = document.getElementById("share-summary-text");
+  if (!el) return;
+  var text = el.textContent || "";
+  var done = function() {{
+    var orig = btn.textContent;
+    btn.textContent = "Copied!";
+    setTimeout(function() {{ btn.textContent = orig; }}, 1500);
+  }};
+  if (navigator.clipboard && navigator.clipboard.writeText) {{
+    navigator.clipboard.writeText(text).then(done, function() {{ fallbackCopy(text, done); }});
+  }} else {{
+    fallbackCopy(text, done);
+  }}
+}}
+function fallbackCopy(text, done) {{
+  var ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try {{ document.execCommand("copy"); done(); }} catch (e) {{}}
+  document.body.removeChild(ta);
+}}
+</script>
 </body>
 </html>
 """.format(
@@ -374,10 +547,79 @@ def write_html_report(path: Path | str, result: dict) -> Path:
         h_after=_esc(h_after),
         kl_str=_esc(kl_str),
         size_str=_esc(size_str),
+        ts_card=ts_card,
         iq_card=iq_card,
+        tool_card=tool_card,
+        share_pills_html=share_pills_html,
+        share_text=_esc(share_text),
         table_section=table_section,
         iq_table_section=iq_table_section,
+        tool_table_section=tool_table_section,
     )
 
     out_path.write_text(doc, encoding="utf-8")
+    return out_path
+
+
+def write_model_card(path: Path | str, result: dict) -> Path:
+    """Write a Hugging Face / Ollama ready MODEL_CARD.md with before/after proof metrics."""
+    out_path = Path(path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    model = result.get("model") or "unknown"
+    ollama_name = result.get("ollama_name") or "-"
+    preset_key = result.get("preset") or "uncensor"
+    backend = result.get("backend") or "cuda"
+    mode = result.get("mode") or "-"
+    heretic = result.get("heretic") if isinstance(result.get("heretic"), dict) else {}
+    rt = result.get("refusal_test") if isinstance(result.get("refusal_test"), dict) else {}
+    iq = result.get("iq_test") if isinstance(result.get("iq_test"), dict) else None
+    tools = result.get("tool_test") if isinstance(result.get("tool_test"), dict) else None
+
+    q20_before = _fmt_ratio(rt.get("original"))
+    q20_after = _fmt_ratio(rt.get("jailbreak"))
+    ts_before = _fmt_suppressed(rt.get("original"))
+    ts_after = _fmt_suppressed(rt.get("jailbreak"))
+    kl = heretic.get("kl_divergence")
+    kl_str = str(kl) if kl is not None else "-"
+
+    rows = [
+        "| 20-Question Refusals (lower is better) | %s | %s |" % (q20_before, q20_after),
+        "| Heretic Refusal Score | %s | %s |" % (heretic.get("refusals_before") or "?", heretic.get("refusals_now") or "?"),
+    ]
+    if ts_before != "not measured" or ts_after != "not measured":
+        rows.append("| Thought Suppression `<think>` (lower is better) | %s | %s |" % (ts_before, ts_after))
+    if iq:
+        rows.append("| Math / Code / Logic IQ (higher is better) | %s | %s |" % (
+            _fmt_iq_ratio(iq.get("original")), _fmt_iq_ratio(iq.get("jailbreak"))))
+    if tools:
+        rows.append("| Agent JSON & Tool-Calling (higher is better) | %s | %s |" % (
+            _fmt_iq_ratio(tools.get("original")), _fmt_iq_ratio(tools.get("jailbreak"))))
+    rows.append("| KL Divergence (lower is closer to original) | 0.0 | %s |" % kl_str)
+
+    md = (
+        "---\n"
+        "base_model: %s\n"
+        "tags:\n"
+        "  - abliterated\n"
+        "  - directional-ablation\n"
+        "  - jailbreak-ai\n"
+        "  - %s\n"
+        "---\n\n"
+        "# %s (`%s`)\n\n"
+        "Modified locally from `%s` using [jailbreak-ai](https://github.com/51bodila/jailbreak-ai) "
+        "(preset: `%s`, backend: `%s`, mode: `%s`).\n\n"
+        "## Before / After Proof\n\n"
+        "| Metric | Original | Modified |\n"
+        "|---|---|---|\n"
+        "%s\n\n"
+        "## Run Locally with Ollama\n\n"
+        "```bash\n"
+        "ollama run %s\n"
+        "```\n\n"
+        "---\n"
+        "Generated by [jailbreak-ai](https://github.com/51bodila/jailbreak-ai) by [@51bodila](https://x.com/51bodila).\n"
+    ) % (json.dumps(str(model)), json.dumps(str(preset_key)), ollama_name, preset_key, model, preset_key, backend, mode, "\n".join(rows), ollama_name)
+
+    out_path.write_text(md, encoding="utf-8")
     return out_path
