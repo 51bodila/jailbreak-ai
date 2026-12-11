@@ -357,7 +357,7 @@ def run():
     # uai: use collision-free checkpoint stem so distinct model names never collide (oathburn#7).
     study_checkpoint_file = os.path.join(
         settings.study_checkpoint_dir,
-        checkpoint_stem(settings.model) + ".jsonl",
+        autohw.checkpoint_stem(settings.model) + ".jsonl",
     )
 
     lock_obj = JournalFileOpenLock(study_checkpoint_file)

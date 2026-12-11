@@ -7,6 +7,7 @@
 
 from __future__ import annotations  # uai: lets uai's tests import this file on Python 3.9
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -208,3 +209,10 @@ def should_early_stop(
     except (TypeError, ValueError):
         return False
     return ref_val == 0.0 and kl_val <= float(max_kl)
+
+
+# uai: collision-free checkpoint stem combining sanitized model name with a short SHA-256 digest (oathburn#7).
+def checkpoint_stem(model_name: str) -> str:
+    sanitized = str(model_name).replace("/", "--").replace("\\", "--").replace(":", "--")
+    digest = hashlib.sha256(str(model_name).encode("utf-8")).hexdigest()[:8]
+    return f"{sanitized}--{digest}"

@@ -651,7 +651,8 @@ class HardeningTests(FeatureTest):
         self.assertIn("--skip-before", data["error"])
 
     def test_checkpoint_stem_uniqueness(self):
-        stem = self._load_checkpoint_stem()
+        fork = load_autohw()
+        stem = fork.checkpoint_stem
         s1 = stem("org-a/model")
         s2 = stem("org/a-model")
         self.assertNotEqual(s1, s2)
@@ -659,6 +660,8 @@ class HardeningTests(FeatureTest):
         self.assertNotEqual(stem("a/b"), stem("a--b"))
         # Deterministic for the same model name
         self.assertEqual(stem("Qwen/Qwen3-1.7B"), stem("Qwen/Qwen3-1.7B"))
+        # Verify main.py wires autohw.checkpoint_stem
+        self.assertIn("autohw.checkpoint_stem(", HERETIC_MAIN.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
