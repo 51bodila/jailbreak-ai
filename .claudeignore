@@ -1,0 +1,3 @@
+# Exclude archived community prompt text files from coding-agent indexing
+# so AI coding assistants focus on the local open-weight Python CLI (jb.py, ajb/, heretic/).
+AI Models/

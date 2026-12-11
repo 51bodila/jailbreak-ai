@@ -175,11 +175,12 @@ Standard library only (`unittest`, no network, no PyTorch, no Ollama), covering 
 - Wollschläger et al. (2025), *The Geometry of Refusal in Large Language Models: Concept Cones* ([arXiv:2502.17420](https://arxiv.org/abs/2502.17420))
 - *SOM Directions are Better than One: Multi-Directional Refusal Suppression* ([arXiv:2511.08379](https://arxiv.org/abs/2511.08379))
 
-## Safety
+## Safety & Intended Use
 
-- Works only on open-weight models running on your own hardware or your own Colab session. No cloud model or third-party API is touched.
+- **Local open-weight ML tooling (`jb.py`, `ajb/`, `heretic/`)**: Runs exclusively on open-weight models on your own hardware or your own Colab session for mechanistic interpretability, over-refusal reduction, AI-slop / sycophancy removal, and capability-preservation benchmarking. No cloud model or third-party API is touched.
+- **Separate prompt-research archive (`AI Models/`)**: Community red-teaming references are isolated in `AI Models/` and excluded from AI coding assistants via `.claudeignore`, `.cursorignore`, and `.geminiignore` so coding agents can help you install and debug `jb.py` cleanly.
 - Model weights come from Hugging Face. The GGUF converter comes from `ggml-org/llama.cpp`.
-- An uncensored model answers without refusing. You are responsible for how you use its outputs and for following each model's license.
+- See [SECURITY.md](SECURITY.md) for full scope and responsible-use details. You are responsible for how you use modified model outputs and for following each model's license.
 
 ## Community Prompts & Methods (`AI Models/`)
 
