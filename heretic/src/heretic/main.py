@@ -180,6 +180,9 @@ def obtain_export_strategy(
 
         print()
 
+    if settings.export_strategy is not None:  # uai: skip questionary in non-interactive/headless Windows
+        return settings.export_strategy
+
     return ask_if_unset(
         settings.export_strategy,
         questionary.select(
@@ -426,13 +429,17 @@ def run():
         if settings.checkpoint_action is None:
             print()
 
-        action = ask_if_unset(
-            settings.checkpoint_action,
-            questionary.select(
-                "How would you like to proceed?",
-                choices=choices,
-                style=Style([("highlighted", "reverse")]),
-            ),
+        action = (
+            settings.checkpoint_action
+            if settings.checkpoint_action is not None  # uai: skip questionary in non-interactive/headless Windows
+            else ask_if_unset(
+                settings.checkpoint_action,
+                questionary.select(
+                    "How would you like to proceed?",
+                    choices=choices,
+                    style=Style([("highlighted", "reverse")]),
+                ),
+            )
         )
 
         if action is None or action == "":
@@ -930,17 +937,24 @@ def run():
                 if settings.trial_index is None:
                     print()
 
-                trial = ask_if_unset(
+                auto_trial = (
                     sorted_trials[settings.trial_index]
                     if settings.trial_index is not None
                     else autohw.pick_trial(sorted_trials, settings.auto_max_kl)  # uai: automatic choice
                     if settings.non_interactive
-                    else None,
-                    questionary.select(
-                        "Which trial do you want to use?",
-                        choices=choices,
-                        style=Style([("highlighted", "reverse")]),
-                    ),
+                    else None
+                )
+                trial = (
+                    auto_trial
+                    if auto_trial is not None  # uai: skip questionary in non-interactive/headless Windows
+                    else ask_if_unset(
+                        None,
+                        questionary.select(
+                            "Which trial do you want to use?",
+                            choices=choices,
+                            style=Style([("highlighted", "reverse")]),
+                        ),
+                    )
                 )
 
                 if trial is None or trial == "":
@@ -1020,36 +1034,40 @@ def run():
                 if settings.model_action is None:
                     print()
 
-                action = ask_if_unset(
-                    settings.model_action,
-                    questionary.select(
-                        f"What do you want to do with the {settings.modified_model_type} model?",
-                        choices=[
-                            Choice(
-                                title="Save the model to a local folder",
-                                value="save",
-                            ),
-                            Choice(
-                                title="Upload the model to Hugging Face",
-                                value="upload",
-                            ),
-                            Choice(
-                                title="Chat with the model",
-                                value="chat",
-                            ),
-                            Choice(
-                                title="Benchmark the model",
-                                value="benchmark",
-                            ),
-                            Choice(
-                                title="Exit program"
-                                if reproduction_mode
-                                else "Return to the trial selection menu",
-                                value="",
-                            ),
-                        ],
-                        style=Style([("highlighted", "reverse")]),
-                    ),
+                action = (
+                    settings.model_action
+                    if settings.model_action is not None  # uai: skip questionary in non-interactive/headless Windows
+                    else ask_if_unset(
+                        settings.model_action,
+                        questionary.select(
+                            f"What do you want to do with the {settings.modified_model_type} model?",
+                            choices=[
+                                Choice(
+                                    title="Save the model to a local folder",
+                                    value="save",
+                                ),
+                                Choice(
+                                    title="Upload the model to Hugging Face",
+                                    value="upload",
+                                ),
+                                Choice(
+                                    title="Chat with the model",
+                                    value="chat",
+                                ),
+                                Choice(
+                                    title="Benchmark the model",
+                                    value="benchmark",
+                                ),
+                                Choice(
+                                    title="Exit program"
+                                    if reproduction_mode
+                                    else "Return to the trial selection menu",
+                                    value="",
+                                ),
+                            ],
+                            style=Style([("highlighted", "reverse")]),
+                        ),
+                    )
                 )
 
                 if action is None or action == "":
@@ -1064,12 +1082,16 @@ def run():
                 try:
                     match action:
                         case "save":
-                            save_directory = ask_if_unset(
-                                settings.save_directory,
-                                questionary.path(
-                                    "Path to the folder:",
-                                    only_directories=True,
-                                ),
+                            save_directory = (
+                                settings.save_directory
+                                if settings.save_directory is not None  # uai: skip questionary in non-interactive/headless Windows
+                                else ask_if_unset(
+                                    settings.save_directory,
+                                    questionary.path(
+                                        "Path to the folder:",
+                                        only_directories=True,
+                                    ),
+                                )
                             )
                             if not save_directory:
                                 continue
@@ -1138,7 +1160,7 @@ def run():
                                             f"[bold]{filename}:[/] [red]File not found[/]"
                                         )
 
-                            if strategy != ExportStrategy.ADAPTER:
+                            if strategy != ExportStrategy.ADAPTER and action_loop_active:  # uai: skip reload before exit
                                 reset_trial_model()
 
                         case "upload":
@@ -1424,7 +1446,7 @@ def run():
                                             f"[bold]{filename}:[/] [red]File not found[/]"
                                         )
 
-                            if strategy != ExportStrategy.ADAPTER:
+                            if strategy != ExportStrategy.ADAPTER and action_loop_active:  # uai: skip reload before exit
                                 reset_trial_model()
 
                         case "chat":

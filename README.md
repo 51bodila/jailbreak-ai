@@ -28,7 +28,7 @@ Run with no arguments to see which open-weight models fit your machine and pick 
 python jb.py Qwen/Qwen3-1.7B
 ```
 
-**Status: 55 unit tests pass on Ubuntu and Windows CI, but full end-to-end runs on a live GPU and on Apple Silicon MLX have not been executed yet. Memory and download numbers below are estimates until live measurements are recorded.**
+**Status: 55 unit tests pass on Ubuntu and Windows CI. Live end-to-end Windows 11 + RTX 3060 (12 GB) run verified on official `Qwen/Qwen3-1.7B` (`--fast`): Heretic refusals `91/100 → 5/100`, `KL = 0.026`, 20q refusals `1/20 → 0/20`, Math/Code IQ `6/10 → 5/10`, Agent JSON/Tools `5/5 → 5/5` (~34 min for 15 trials in full precision, ~3.8 GB peak VRAM). Apple Silicon MLX live run not yet recorded.**
 
 Open-weight models only: models whose weights you can download, such as Qwen, Llama, Gemma, or Mistral. Nothing here touches cloud models.
 

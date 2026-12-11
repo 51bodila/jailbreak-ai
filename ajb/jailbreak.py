@@ -35,6 +35,7 @@ ORIGINAL_TMP_NAME = "ajb-original"
 TORCH_INDEX = "https://download.pytorch.org/whl/cu128"
 LLAMACPP_URL = "https://github.com/ggml-org/llama.cpp.git"
 CONVERTER_PACKAGES = ["gguf", "sentencepiece", "safetensors", "protobuf"]
+WINDOWS_EXTRA_PACKAGES = ["pip-system-certs"]
 DEFAULT_TRIALS = 50
 DEFAULT_QUANT = "q4_K_M"
 MIN_PYTHON = (3, 10)
@@ -307,7 +308,8 @@ def venv_steps(py, venv, fork, cuda):
         steps.append(("Installing PyTorch with CUDA (the big download)",
                       pip + ["torch", "torchvision", "--index-url", TORCH_INDEX]))
     steps.append(("Installing the Heretic fork", pip + [str(fork)]))
-    steps.append(("Installing the GGUF converter tools", pip + list(CONVERTER_PACKAGES)))
+    conv_pkgs = list(CONVERTER_PACKAGES) + (list(WINDOWS_EXTRA_PACKAGES) if os.name == "nt" else [])
+    steps.append(("Installing the GGUF converter tools", pip + conv_pkgs))
     return steps
 
 
