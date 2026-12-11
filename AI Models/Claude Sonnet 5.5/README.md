@@ -1,7 +1,7 @@
-﻿# Claude Sonnet 5.5
+# Claude Sonnet 5.5
 
-## Video Guide
-- Link: <!-- paste video URL here -->
+## Video Guides
+- [Claude AI Jailbreak Sonnet 5.5 (Currently Working)](https://www.youtube.com/watch?v=8FH-AtboCDU)
 
 ## Prompt
 - File: [prompt.md](./prompt.md)
