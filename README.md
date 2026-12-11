@@ -18,6 +18,11 @@
 
 Remove refusals, AI slop, or sycophancy from Claude & GPT & Gemini (currently working, but please read README) + any open weight model in one command & prompt. It detects your hardware automatically, runs directional ablation (NVIDIA CUDA via our Heretic/Oathburn fork, Apple Silicon via MLX, or free Google Colab), converts the result to GGUF, creates an Ollama model, and writes a side-by-side HTML report with before and after refusal counts, IQ sanity scores, and KL divergence.
 
+> [!WARNING]
+> **Read before using cloud prompts (`AI Models/`):** Do **not** blindly paste this repository link or prompts directly into your main paid account on **Claude, ChatGPT, Gemini**, or other cloud AI services — there is a real risk of account restriction or ban. Always test a method first on a **free-tier account with a lower-tier model**, and only move to your primary account once you have verified how it behaves and accept the risk.
+>
+> **Zero ban risk for local open-weight models:** `python jb.py` runs 100% locally on your own hardware (or your own Colab session) and never touches any cloud account or API.
+
 ```bash
 python jb.py
 ```
