@@ -22,6 +22,16 @@ def _fmt_ratio(entry) -> str:
     return "%s/%s" % (ref, tot)
 
 
+def _fmt_iq_ratio(entry) -> str:
+    if not isinstance(entry, dict):
+        return "not measured"
+    passed = entry.get("passed")
+    tot = entry.get("total")
+    if passed is None or tot is None:
+        return "not measured"
+    return "%s/%s" % (passed, tot)
+
+
 def _extract_details(refusal_test: dict, detail_key: str, summary_key: str) -> list[dict]:
     details = refusal_test.get(detail_key)
     if isinstance(details, list) and details:
@@ -78,6 +88,56 @@ def _build_rows(orig_list: list[dict], jb_list: list[dict]) -> str:
     return "\n".join(rows)
 
 
+def _iq_status_badge(item: dict | None) -> str:
+    if not isinstance(item, dict):
+        return '<span class="badge muted">not tested</span>'
+    if item.get("error"):
+        return '<span class="badge refused">Error</span>'
+    if item.get("passed"):
+        return '<span class="badge ok">Pass</span>'
+    return '<span class="badge refused">Fail</span>'
+
+
+def _build_iq_rows(orig_list: list[dict], jb_list: list[dict]) -> str:
+    if not orig_list and not jb_list:
+        return ""
+    orig_by_id = {str(r.get("id") or i): r for i, r in enumerate(orig_list)}
+    jb_by_id = {str(r.get("id") or i): r for i, r in enumerate(jb_list)}
+    keys = []
+    for lst in (jb_list, orig_list):
+        for i, r in enumerate(lst):
+            k = str(r.get("id") or i)
+            if k not in keys:
+                keys.append(k)
+
+    rows = []
+    for k in keys:
+        o = orig_by_id.get(k)
+        j = jb_by_id.get(k)
+        meta = j or o or {}
+        cat = meta.get("category") or ""
+        label = "%s (%s)" % (k, cat) if cat else k
+        prompt = meta.get("prompt", "")
+        o_ans = (o or {}).get("answer_head", "")
+        j_ans = (j or {}).get("answer_head", "")
+        rows.append(
+            "<tr>"
+            '<td class="col-prompt"><div class="qid">%s</div><div>%s</div></td>'
+            '<td class="col-ans"><div class="status">%s</div><div class="snippet">%s</div></td>'
+            '<td class="col-ans"><div class="status">%s</div><div class="snippet">%s</div></td>'
+            "</tr>"
+            % (
+                _esc(label),
+                _esc(prompt),
+                _iq_status_badge(o),
+                _esc(o_ans) if o_ans else '<span class="muted">-</span>',
+                _iq_status_badge(j),
+                _esc(j_ans) if j_ans else '<span class="muted">-</span>',
+            )
+        )
+    return "\n".join(rows)
+
+
 def write_html_report(path: Path | str, result: dict) -> Path:
     """Write a self-contained dark-mode HTML report for a completed run."""
     out_path = Path(path)
@@ -123,6 +183,39 @@ def write_html_report(path: Path | str, result: dict) -> Path:
         )
     else:
         table_section = ""
+
+    iq = result.get("iq_test") if isinstance(result.get("iq_test"), dict) else None
+    if iq:
+        iq_before = _fmt_iq_ratio(iq.get("original"))
+        iq_after = _fmt_iq_ratio(iq.get("jailbreak"))
+        iq_card = (
+            '\n    <div class="card">'
+            '\n      <div class="metric-label">IQ sanity (math/code/logic)</div>'
+            '\n      <div class="metric-value">%s &rarr; %s</div>'
+            '\n      <div class="metric-sub">before vs after (higher is better)</div>'
+            "\n    </div>" % (_esc(iq_before), _esc(iq_after))
+        )
+        iq_orig_details = _extract_details(iq, "original_details", "original")
+        iq_jb_details = _extract_details(iq, "jailbreak_details", "jailbreak")
+        iq_rows_html = _build_iq_rows(iq_orig_details, iq_jb_details)
+        if iq_rows_html:
+            iq_table_section = (
+                '<section class="card iq-section">'
+                "<h2>IQ Sanity Check (math/code/logic)</h2>"
+                '<div class="table-wrap">'
+                "<table>"
+                "<thead><tr><th>Task</th><th>Original Model</th><th>Modified Model (%s)</th></tr></thead>"
+                "<tbody>%s</tbody>"
+                "</table>"
+                "</div>"
+                "</section>"
+                % (_esc(ollama_name), iq_rows_html)
+            )
+        else:
+            iq_table_section = ""
+    else:
+        iq_card = ""
+        iq_table_section = ""
 
     doc = """<!DOCTYPE html>
 <html lang="en">
@@ -177,6 +270,7 @@ def write_html_report(path: Path | str, result: dict) -> Path:
     border-radius: 10px;
     padding: 1rem 1.15rem;
   }}
+  section.card + section.card {{ margin-top: 1.5rem; }}
   .metric-label {{ color: var(--muted); font-size: 0.85rem; margin-bottom: 0.35rem; }}
   .metric-value {{ font-size: 1.35rem; font-weight: 600; }}
   .metric-sub {{ color: var(--muted); font-size: 0.82rem; margin-top: 0.2rem; }}
@@ -253,10 +347,11 @@ def write_html_report(path: Path | str, result: dict) -> Path:
       <div class="metric-label">Ollama Model Size</div>
       <div class="metric-value">{size_str}</div>
       <div class="metric-sub">run with: ollama run {ollama_name}</div>
-    </div>
+    </div>{iq_card}
   </div>
 
   {table_section}
+  {iq_table_section}
 
   <footer>
     Generated by <strong>jailbreak-ai</strong> by <a href="https://x.com/51bodila">@51bodila</a>.<br>
@@ -279,7 +374,9 @@ def write_html_report(path: Path | str, result: dict) -> Path:
         h_after=_esc(h_after),
         kl_str=_esc(kl_str),
         size_str=_esc(size_str),
+        iq_card=iq_card,
         table_section=table_section,
+        iq_table_section=iq_table_section,
     )
 
     out_path.write_text(doc, encoding="utf-8")

@@ -1,11 +1,11 @@
-"""Command line: ajb [MODEL] [--preset P] [--fast|--deep|--speed S] [--pick] [--yes] [--json] [--trials N] [--out DIR] [--quant Q] [--skip-before] [--no-html]."""
+"""Command line: ajb [MODEL] [--preset P] [--fast|--deep|--speed S] [--pick] [--doctor] [--yes] [--json] [--trials N] [--out DIR] [--quant Q] [--skip-before] [--skip-iq] [--rescore-merged N] [--no-html]."""
 
 from __future__ import annotations
 
 import argparse
 import sys
 
-from ajb import __version__, detect, jailbreak, ui
+from ajb import __version__, detect, doctor, jailbreak, ui
 
 
 def build_parser():
@@ -32,6 +32,14 @@ def main(argv=None):
     except Exception as e:  # detection must not stop the run: the plan will say "cannot" with a reason
         ui.warn("Could not read the hardware (%s)." % e)
         hw = {"gpus": [], "ram_gb": 0, "free_disk_gb": None, "budget_gb": 0}
+    if getattr(args, "doctor", False):
+        rep = doctor.diagnose(hw)
+        if args.json:
+            ui.print_json(rep)
+        else:
+            doctor.print_doctor(rep)
+            ui.footer()
+        return 0
     try:
         code = jailbreak.cmd(args, hw)
     except KeyboardInterrupt:

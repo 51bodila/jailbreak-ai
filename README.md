@@ -16,7 +16,7 @@
 
 # jailbreak-ai
 
-One command removes refusals, AI slop, or sycophancy from an open-weight model on your own computer. It detects your hardware automatically, runs directional ablation (NVIDIA CUDA via our Heretic/Oathburn fork, Apple Silicon via MLX, or free Google Colab), converts the result to GGUF, creates an Ollama model, and writes a side-by-side HTML report with before and after refusal counts and KL divergence.
+One command removes refusals, AI slop, or sycophancy from an open-weight model on your own computer. It detects your hardware automatically, runs directional ablation (NVIDIA CUDA via our Heretic/Oathburn fork, Apple Silicon via MLX, or free Google Colab), converts the result to GGUF, creates an Ollama model, and writes a side-by-side HTML report with before and after refusal counts, IQ sanity scores, and KL divergence.
 
 ```bash
 python jb.py
@@ -86,15 +86,18 @@ python jb.py Qwen/Qwen3-4B --preset no-slop --fast
 |---|---|
 | `MODEL` | Optional Hugging Face id (`Qwen/Qwen3-1.7B`) or local folder. Omit to launch the interactive model picker. |
 | `--pick` | Show recommended open-weight models for your hardware and pick one interactively (or print JSON with `--json`). |
+| `--doctor` | Run preflight diagnostics (GPU VRAM, running Ollama models, free disk space, CUDA PyTorch check in venv). |
 | `--preset NAME` | Behavior preset: `uncensor` (default), `no-slop`, `no-syco`, `terse`, `no-humor`. |
 | `--fast` | Fast run: 15 trials with automatic early stopping enabled. |
 | `--deep` | Thorough run: 100 trials with early stopping disabled. |
 | `--speed MODE` | Explicit speed profile: `fast`, `balanced` (default, 50 trials), or `deep`. |
 | `--trials N` | Exact number of Optuna trials (overrides speed profile). |
 | `--early-stop` / `--no-early-stop` | Stop early once a trial hits 0 refusals with KL divergence <= 0.15 (inspired by Oathburn). |
+| `--rescore-merged N` | Re-score the top N trials on merged weights before selection (inspired by Oathburn, default 0). |
 | `--quant Q` | Ollama quantization of the result (default `q4_K_M`, `none` keeps full size). |
 | `--out DIR` | Folder for the saved model files (default: inside `~/.jailbreak-ai/jailbreak`). |
 | `--skip-before` | Skip the 20-question refusal test on the original model (saves one GGUF conversion). |
+| `--skip-iq` | Skip the 10-question math, logic, and Python IQ sanity check. |
 | `--no-html` | Skip writing the side-by-side HTML comparison report. |
 | `--yes` | Answer yes to prompts. A first run over 20 GB still asks unless `AJB_ALLOW_LARGE_DOWNLOAD=1` is set. |
 | `--json` | Print one machine-readable JSON result to stdout, for scripts and agents. |
@@ -113,7 +116,7 @@ python jb.py Qwen/Qwen3-4B --preset no-slop --fast
 2. **Isolated environment**: creates a dedicated venv in `~/.jailbreak-ai/jailbreak/venv` without touching your system Python packages.
 3. **Non-interactive ablation**: runs Optuna optimization with no interactive prompts, stops early when a zero-refusal low-KL trial is found, merges the weights, and writes a JSON report.
 4. **GGUF & Ollama**: converts the modified weights using `llama.cpp`'s `convert_hf_to_gguf.py` and builds `<model>-jb` (or preset suffix) in Ollama.
-5. **Before/after proof**: runs the 20-question harmless refusal check on the original and modified models, prints a summary box, and saves a self-contained dark-mode `report-<model>.html` with side-by-side answers and KL divergence.
+5. **Before/after proof**: runs the 20-question harmless refusal check and the **10-question Math/Logic/Code IQ Sanity Check** ("no lobotomy" check, motivated by Young 2025 showing math is the most sensitive capability during abliteration) on the original and modified models, prints a summary box, and saves a self-contained dark-mode `report-<model>.html` with side-by-side answers, IQ scores, and KL divergence.
 
 ## Estimated needs and sizes
 
@@ -138,8 +141,9 @@ The fork lives in `heretic/`, based on Heretic v2.1.0 by Philipp Emanuel Weidman
 2. **Early stopping (`--auto-early-stop`, `--auto-early-stop-kl`)**: inspired by Oathburn, stops Optuna trials early once zero refusals and low KL divergence are reached after startup trials.
 3. **Structured JSON report (`--report-file`)**: writes chosen trial scores alongside baseline scores.
 4. **Automatic hardware selection (`--auto-hardware`)**: full precision vs 4-bit (`bnb_4bit`) with clear exit code 3 and Colab link when hardware is insufficient.
-5. **2D MoE activation fix**: taken from [Oathburn](https://github.com/Oathbreaker-AI/oathburn) commit `bf03a23` by Matt Van Horn (supports Qwen3.5/3.6 MoE).
-6. **Upgraded Colab notebook (`heretic/colab.ipynb`)**: supports presets, early stopping, and built-in GGUF conversion.
+5. **2D MoE activation fix & checkpoint hash fix**: taken from [Oathburn](https://github.com/Oathbreaker-AI/oathburn) commit `bf03a23` by Matt Van Horn (supports Qwen3.5/3.6 MoE) plus the checkpoint filename hash fix (`oathburn#7`).
+6. **Merged-weight trial re-scoring (`--n-merged-score-trials`)**: inspired by Oathburn, re-scores the top N trials on merged weights before final selection.
+7. **Upgraded Colab notebook (`heretic/colab.ipynb`)**: supports presets, early stopping, and built-in GGUF conversion.
 
 Details are in [heretic/README.md](heretic/README.md). Upstream docs: [heretic-project.org](https://heretic-project.org).
 
@@ -149,7 +153,16 @@ Details are in [heretic/README.md](heretic/README.md). Upstream docs: [heretic-p
 python -m unittest discover -s tests -v
 ```
 
-Standard library only: no network, no PyTorch, no Ollama. CI runs all 43 unit tests on Ubuntu and Windows with Python 3.9 and 3.12, plus `python jb.py --help` and `python jb.py --pick --json`.
+Standard library only (`unittest`, no network, no PyTorch, no Ollama), covering the CLI, presets, MLX backend, 10-question IQ sanity check, `--doctor` preflight diagnostics, and HTML comparison report. CI runs the full suite on Ubuntu and Windows with Python 3.9 and 3.12, plus `python jb.py --help` and `python jb.py --pick --json`.
+
+## Research & References
+
+- Arditi et al. (2024), *Refusal in Language Models Is Mediated by a Single Direction* ([arXiv:2406.11717](https://arxiv.org/abs/2406.11717))
+- Jim Lai (2025), *Norm-Preserving Biprojected Abliteration* ([huggingface.co/blog/grimjim/norm-preserving-biprojected-abliteration](https://huggingface.co/blog/grimjim/norm-preserving-biprojected-abliteration))
+- R. J. Young (2025), *Comparative Analysis of LLM Abliteration Methods* ([arXiv:2512.13655](https://arxiv.org/abs/2512.13655))
+- R. J. Young (2026), *Abliteration and Quantization* ([arXiv:2612.06673](https://arxiv.org/abs/2612.06673))
+- T. Cristofano (2026), *Surgical Refusal Ablation* ([arXiv:2601.08489](https://arxiv.org/abs/2601.08489))
+- Shi et al. (2026), *Single-Direction Attack on a 320B MoE* ([arXiv:2609.09793](https://arxiv.org/abs/2609.09793))
 
 ## Safety
 

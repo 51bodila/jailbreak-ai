@@ -41,3 +41,6 @@ jobs:
 
       - name: Hardware model picker JSON
         run: python jb.py --pick --json
+
+      - name: Preflight doctor JSON
+        run: python jb.py --doctor --json

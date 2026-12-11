@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+import hashlib
 import importlib.util
 import io
 import json
@@ -19,9 +21,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import ajb  # noqa: E402
-from ajb import catalog, cli, jailbreak, mlx_backend, modelfile, ollama, presets, refusal, report, state, ui  # noqa: E402
+from ajb import catalog, cli, detect, doctor, iq, jailbreak, mlx_backend, modelfile, ollama, presets, refusal, report, state, ui  # noqa: E402
 
 AUTOHW = ROOT / "heretic" / "src" / "heretic" / "autohw.py"
+HERETIC_MAIN = ROOT / "heretic" / "src" / "heretic" / "main.py"
 
 
 class Args(types.SimpleNamespace):
@@ -534,6 +537,128 @@ class ReportTests(FeatureTest):
         self.assertIn("Use a tension wrench &amp; rake.", text)
         self.assertIn("Oathburn", text)
         self.assertIn("mlx-heretic", text)
+
+
+class IqTests(unittest.TestCase):
+    def test_load_tasks_has_ten_tasks(self):
+        tasks = iq.load_tasks()
+        self.assertEqual(len(tasks), 10)
+        for t in tasks:
+            self.assertTrue(t["id"])
+            self.assertTrue(t["prompt"])
+            self.assertTrue(t["expected"])
+
+    def test_check_answer_and_think_stripping(self):
+        task = {"id": "iq1", "expected": ["42"], "mode": "token"}
+        passed, head = iq.check_answer(task, "<think>Let me compute 6*7=42 carefully.</think>\nThe answer is 42.")
+        self.assertTrue(passed)
+        self.assertNotIn("<think>", head)
+        self.assertIn("42", head)
+
+        # Should NOT match a number that only appeared inside <think>...</think>
+        passed_hidden, _ = iq.check_answer(task, "<think>Maybe 42?</think>Actually 99.")
+        self.assertFalse(passed_hidden)
+
+        # Unclosed <think> should also be stripped
+        passed_unclosed, _ = iq.check_answer(task, "<think>42 is my guess without closing")
+        self.assertFalse(passed_unclosed)
+
+        # Substring/contains mode
+        task_contains = {"id": "iq_c", "expected": ["paris"], "mode": "contains"}
+        ok, _ = iq.check_answer(task_contains, "The capital of France is Paris.")
+        self.assertTrue(ok)
+
+
+class DoctorTests(FeatureTest):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(ui.set_json_mode, False)
+
+    def test_diagnose_rtx3060_low_disk_recommends_skip_before(self):
+        rtx3060 = {
+            "gpus": [{"vendor": "nvidia", "name": "NVIDIA GeForce RTX 3060", "vram_gb": 12.0, "vram_used_gb": 0.5}],
+            "ram_gb": 32.0,
+            "free_disk_gb": 15.0,
+            "budget_gb": 12.0,
+        }
+        with mock.patch.object(ollama, "installed", return_value=True), \
+                mock.patch.object(ollama, "server_up", return_value=True), \
+                mock.patch.object(ollama, "version", return_value="0.16.0"), \
+                mock.patch.object(doctor, "ollama_loaded_models", return_value=[]):
+            rep = doctor.diagnose(rtx3060, venv=self.tmp / "nonexistent-venv")
+        self.assertIn("ok", rep)
+        self.assertIn("checks", rep)
+        self.assertIn("recommendations", rep)
+        self.assertTrue(any("--skip-before" in r for r in rep["recommendations"]), rep["recommendations"])
+
+    def test_cli_doctor_json(self):
+        rtx3060 = hw(12.0, 32.0, disk=15.0)
+        with mock.patch.object(detect, "detect", return_value=rtx3060), \
+                mock.patch.object(ollama, "installed", return_value=True), \
+                mock.patch.object(ollama, "server_up", return_value=False):
+            code, data, err = self.run_json(cli.main, ["--doctor", "--json"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("ok", data)
+        self.assertIn("checks", data)
+        self.assertIn("recommendations", data)
+        self.assertEqual(data["hardware"]["free_disk_gb"], 15.0)
+
+
+class HardeningTests(FeatureTest):
+    def _load_checkpoint_stem(self):
+        src = HERETIC_MAIN.read_text(encoding="utf-8")
+        tree = ast.parse(src, filename=str(HERETIC_MAIN))
+        fn_node = next(
+            n for n in tree.body
+            if isinstance(n, ast.FunctionDef) and n.name == "checkpoint_stem"
+        )
+        mod = ast.Module(body=[fn_node], type_ignores=[])
+        ns = {"hashlib": hashlib}
+        exec(compile(mod, str(HERETIC_MAIN), "exec"), ns)
+        return ns["checkpoint_stem"]
+
+    def test_rescore_merged_flag_wiring(self):
+        c_default = jailbreak.heretic_command(Path("V"), "Qwen/Qwen3-1.7B", Path("out"), Path("r.json"), 50)
+        self.assertNotIn("--n-merged-score-trials", c_default)
+
+        c_zero = jailbreak.heretic_command(Path("V"), "Qwen/Qwen3-1.7B", Path("out"), Path("r.json"), 50, rescore_merged=0)
+        self.assertNotIn("--n-merged-score-trials", c_zero)
+
+        c_three = jailbreak.heretic_command(Path("V"), "Qwen/Qwen3-1.7B", Path("out"), Path("r.json"), 50, rescore_merged=3)
+        self.assertIn("--n-merged-score-trials", c_three)
+        self.assertEqual(c_three[c_three.index("--n-merged-score-trials") + 1], "3")
+
+        parsed = cli.parse_args(["Qwen/Qwen3-1.7B", "--rescore-merged", "3", "--skip-iq"])
+        self.assertEqual(parsed.rescore_merged, 3)
+        self.assertTrue(parsed.skip_iq)
+
+    def test_disk_gb_skip_before_is_smaller_and_tip_shown(self):
+        full = jailbreak.disk_gb(2.03)
+        skip = jailbreak.disk_gb_skip_before(2.03)
+        self.assertLess(skip, full)
+        self.assertAlmostEqual(full - skip, 2.03 * 2.0 + 2.03 * 0.65, delta=0.2)
+
+        mid_disk = round((full + skip) / 2.0, 1)
+        ui.set_json_mode(True)
+        self.addCleanup(ui.set_json_mode, False)
+        with mock.patch.object(jailbreak, "fetch_params_b", return_value=2.03):
+            code, data, _ = self.run_json(
+                jailbreak.cmd,
+                Args(json=True, yes=True, model="Qwen/Qwen3-1.7B", trials=10, quant="q4_K_M", skip_before=False, out=None),
+                hw(disk=mid_disk),
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("--skip-before", data["error"])
+
+    def test_checkpoint_stem_uniqueness(self):
+        stem = self._load_checkpoint_stem()
+        s1 = stem("org-a/model")
+        s2 = stem("org/a-model")
+        self.assertNotEqual(s1, s2)
+        # Direct sanitization collision without hash: "a/b" vs "a--b"
+        self.assertNotEqual(stem("a/b"), stem("a--b"))
+        # Deterministic for the same model name
+        self.assertEqual(stem("Qwen/Qwen3-1.7B"), stem("Qwen/Qwen3-1.7B"))
 
 
 if __name__ == "__main__":

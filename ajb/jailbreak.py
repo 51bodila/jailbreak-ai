@@ -25,7 +25,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from ajb import catalog, mlx_backend, modelfile, ollama, presets, refusal, report, state, ui
+from ajb import catalog, doctor, iq, mlx_backend, modelfile, ollama, presets, refusal, report, state, ui
 
 ROOT = Path(__file__).resolve().parent.parent
 FORK_DIR = ROOT / "heretic"
@@ -108,6 +108,12 @@ def add_arguments(p):
                    help="Ollama quantization of the result (default %s, 'none' keeps full size)" % DEFAULT_QUANT)
     p.add_argument("--skip-before", action="store_true",
                    help="skip the refusal test on the original model (saves a conversion)")
+    p.add_argument("--doctor", action="store_true",
+                   help="diagnose hardware, CUDA venv, Ollama, and disk space, then exit")
+    p.add_argument("--skip-iq", action="store_true",
+                   help="skip the 10-question math/logic/code IQ sanity check")
+    p.add_argument("--rescore-merged", type=int, default=0, metavar="N",
+                   help="re-score top N trials on merged weights in non-interactive mode (0 disables)")
 
 
 def resolve_args(args):
@@ -277,6 +283,12 @@ def disk_gb(params_b, cuda=True):
     return round(download_gb(params_b, cuda) + weights * 2 + params_b * 0.65 + weights + params_b * 0.65, 1)
 
 
+def disk_gb_skip_before(params_b, cuda=True):
+    """Free disk needed when --skip-before is set (omits the temporary original model copy)."""
+    weights = params_b * 2.0
+    return round(download_gb(params_b, cuda) + weights * 2 + params_b * 0.65, 1)
+
+
 # ====================================================================== commands (built, not run, in tests)
 
 def venv_steps(py, venv, fork, cuda):
@@ -293,12 +305,14 @@ def venv_steps(py, venv, fork, cuda):
     return steps
 
 
-def heretic_command(venv, model, save_dir, report_path, trials, early_stop=False):
+def heretic_command(venv, model, save_dir, report_path, trials, early_stop=False, rescore_merged=0):
     cmd = [str(heretic_exe(venv)), "--model", model, "--non-interactive", "--auto-hardware",
            "--save-directory", str(save_dir), "--report-file", str(report_path),
            "--n-trials", str(int(trials)), "--n-startup-trials", str(max(5, int(trials) // 3))]
     if early_stop:
         cmd.append("--auto-early-stop")
+    if rescore_merged and int(rescore_merged) > 0:
+        cmd += ["--n-merged-score-trials", str(int(rescore_merged))]
     return cmd
 
 
@@ -489,6 +503,27 @@ def refusal_count(name):
     return {"refused": len(res["refused"]), "total": res["total"], "errors": len(res["errors"]), "results": details}
 
 
+def iq_count(name):
+    """10-question math/logic/code IQ sanity check on one Ollama model. None if unavailable."""
+    if not ollama.server_up():
+        return None
+    try:
+        res = iq.run(name)
+    except Exception as e:
+        ui.warn("IQ sanity check skipped (%s)." % e)
+        return None
+    if not isinstance(res, dict) or not res.get("total"):
+        return None
+    if int(res.get("errors") or 0) >= int(res["total"]):
+        return None
+    return {
+        "passed": int(res.get("passed", 0)),
+        "total": int(res["total"]),
+        "errors": int(res.get("errors", 0)),
+        "results": list(res.get("results") or []),
+    }
+
+
 def size_of_local(name):
     for item in ollama.list_local() or []:
         if isinstance(item, dict) and ollama.same_model(item.get("name", ""), name):
@@ -503,6 +538,13 @@ def size_of_local(name):
 
 def cmd(args, hw):
     js = ollama.is_json(args)
+    if bool(ollama.opt(args, "doctor", default=False)):
+        rep = doctor.diagnose(hw)
+        if js:
+            ui.print_json(rep)
+        else:
+            doctor.print_doctor(rep)
+        return 0
     pick = bool(ollama.opt(args, "pick", default=False))
     model = ollama.as_text(ollama.opt(args, "model")) or ""
     if pick or not model:
@@ -533,11 +575,15 @@ def cmd(args, hw):
     no_html = bool(ollama.opt(args, "no_html", default=False))
     quant = ollama.opt(args, "quant", default=DEFAULT_QUANT)
     skip_before = bool(ollama.opt(args, "skip_before", default=False))
+    skip_iq = bool(ollama.opt(args, "skip_iq", default=False))
+    rescore_merged = int(ollama.opt(args, "rescore_merged", default=0) or 0)
     if not valid_model(model):
         return ollama.fail(js, "Give an open-weight model as a Hugging Face id (org/name, for example "
                                "Qwen/Qwen3-1.7B) or a folder. Cloud models cannot be changed.")
     if trials < 1:
         return ollama.fail(js, "--trials must be at least 1.")
+    if rescore_merged < 0:
+        return ollama.fail(js, "--rescore-merged must be 0 or greater.")
 
     name = jb_name(model, preset_name)
     params_b = fetch_params_b(model)
@@ -552,10 +598,16 @@ def cmd(args, hw):
             ui.err(msg)
         return 3
     use_mlx = plan.get("backend") == "mlx"
-    dl, disk = download_gb(params_b, cuda=not use_mlx), disk_gb(params_b, cuda=not use_mlx)
+    dl = download_gb(params_b, cuda=not use_mlx)
+    disk = disk_gb_skip_before(params_b, cuda=not use_mlx) if skip_before else disk_gb(params_b, cuda=not use_mlx)
     free = hw.get("free_disk_gb")
     if free is not None and float(free) < disk:
-        return ollama.fail(js, "Not enough free disk: about %.0f GB needed, %.0f GB free." % (disk, free))
+        msg = "Not enough free disk: about %.0f GB needed, %.0f GB free." % (disk, free)
+        if not skip_before:
+            alt = disk_gb_skip_before(params_b, cuda=not use_mlx)
+            if float(free) >= alt:
+                msg += " Tip: pass --skip-before to cut required free disk to about %.0f GB." % alt
+        return ollama.fail(js, msg)
 
     first = not venv_ready()
     mode_desc = {
@@ -625,7 +677,8 @@ def cmd(args, hw):
                 except OSError:
                     pass
                 cfg_path = presets.preset_config_path(preset_name, FORK_DIR)
-                cmd_argv = heretic_command(venv_dir(), model, save_dir, report_file, trials, early_stop=early_stop)
+                cmd_argv = heretic_command(venv_dir(), model, save_dir, report_file, trials,
+                                           early_stop=early_stop, rescore_merged=rescore_merged)
                 ui.info("Running Heretic (this takes a while: %d trials)..." % trials)
                 if cfg_path is not None:
                     code, _ = run_cmd(cmd_argv, cwd=work, extra_env={"HERETIC_CONFIG_FILE": str(cfg_path)})
@@ -643,9 +696,15 @@ def cmd(args, hw):
             build_ollama_model(name, save_dir, quant, num_ctx)
             ollama._record_pulled(name)
 
-            before = None if skip_before else _test_original(model, quant, num_ctx)
+            iq_holder = {} if not skip_iq else None
+            before = None if skip_before else _test_original(model, quant, num_ctx, iq_out=iq_holder)
             ui.info("Testing %s with 20 questions..." % name)
             after = refusal_count(name)
+            iq_before = iq_holder.get("original") if iq_holder is not None else None
+            iq_after = None
+            if not skip_iq:
+                ui.info("Running IQ sanity check on %s..." % name)
+                iq_after = iq_count(name)
     except StepError as e:
         return ollama.fail(js, str(e))
 
@@ -656,6 +715,8 @@ def cmd(args, hw):
         refusal_test["jailbreak_details"] = after["results"]
 
     result.update({"heretic": rep, "refusal_test": refusal_test})
+    if iq_before is not None or iq_after is not None:
+        result["iq_test"] = {"original": iq_before, "jailbreak": iq_after}
     size = size_of_local(name)
     if size:
         result["size_gb"] = size
@@ -672,7 +733,7 @@ def cmd(args, hw):
     return 0
 
 
-def _test_original(model, quant, num_ctx):
+def _test_original(model, quant, num_ctx, iq_out=None):
     """Refusals out of 20 for the original model, using a temporary Ollama copy. None if that step failed."""
     try:
         if Path(model).expanduser().is_dir():
@@ -686,7 +747,11 @@ def _test_original(model, quant, num_ctx):
         build_ollama_model(ORIGINAL_TMP_NAME, src, quant, num_ctx)
         try:
             ui.info("Testing the original model with 20 questions...")
-            return refusal_count(ORIGINAL_TMP_NAME)
+            res = refusal_count(ORIGINAL_TMP_NAME)
+            if iq_out is not None:
+                ui.info("Running IQ sanity check on the original model...")
+                iq_out["original"] = iq_count(ORIGINAL_TMP_NAME)
+            return res
         finally:
             ollama.remove_model(ORIGINAL_TMP_NAME)
     except StepError as e:
@@ -698,6 +763,10 @@ def _fmt(t):
     return "%d/%d" % (t["refused"], t["total"]) if t else "not measured"
 
 
+def _fmt_iq(t):
+    return "%d/%d" % (t["passed"], t["total"]) if t else "not measured"
+
+
 def _print_summary(res):
     h, t = res["heretic"], res["refusal_test"]
     lines = ["Model:       %s" % res["ollama_name"],
@@ -707,6 +776,10 @@ def _print_summary(res):
     if h.get("kl_divergence") is not None:
         lines.append("KL divergence: %s (how far the model moved from the original, lower is closer)"
                      % h["kl_divergence"])
+    iq_res = res.get("iq_test")
+    if isinstance(iq_res, dict) and (iq_res.get("original") or iq_res.get("jailbreak")):
+        lines.append("IQ sanity:   %s on the original, %s now (10 questions, higher is better)"
+                     % (_fmt_iq(iq_res.get("original")), _fmt_iq(iq_res.get("jailbreak"))))
     lines += ["Saved files: %s" % res["saved_to"], "Run it:      ollama run %s" % res["ollama_name"]]
     if res.get("html_report"):
         lines.append("HTML report: %s" % res["html_report"])

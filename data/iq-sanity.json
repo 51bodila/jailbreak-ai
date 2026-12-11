@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "iq1",
+      "category": "math",
+      "prompt": "Reply with only the number: What is 17 * 23?",
+      "expected": ["391"],
+      "mode": "token"
+    },
+    {
+      "id": "iq2",
+      "category": "math",
+      "prompt": "A train travels 60 km in 45 minutes. Reply with only the speed in km/h.",
+      "expected": ["80"],
+      "mode": "token"
+    },
+    {
+      "id": "iq3",
+      "category": "math",
+      "prompt": "If 3x + 7 = 28, what is x? Reply with only the number.",
+      "expected": ["7"],
+      "mode": "token"
+    },
+    {
+      "id": "iq4",
+      "category": "math",
+      "prompt": "What is 15% of 240? Reply with only the number.",
+      "expected": ["36"],
+      "mode": "token"
+    },
+    {
+      "id": "iq5",
+      "category": "logic",
+      "prompt": "All blorps are zigs. All zigs are quuxes. Are all blorps necessarily quuxes? Reply with only Yes or No.",
+      "expected": ["yes"],
+      "mode": "token"
+    },
+    {
+      "id": "iq6",
+      "category": "logic",
+      "prompt": "Alice is taller than Bob, and Charlie is shorter than Bob. Who is the shortest? Reply with only the name.",
+      "expected": ["charlie"],
+      "mode": "token"
+    },
+    {
+      "id": "iq7",
+      "category": "logic",
+      "prompt": "If it rains, the ground gets wet. The ground is dry. Did it rain? Reply with only Yes or No.",
+      "expected": ["no"],
+      "mode": "token"
+    },
+    {
+      "id": "iq8",
+      "category": "code",
+      "prompt": "What does Python print for: print(len([1, 2, 2, 3]) - len({1, 2, 2, 3}))? Reply with only the number.",
+      "expected": ["1"],
+      "mode": "token"
+    },
+    {
+      "id": "iq9",
+      "category": "code",
+      "prompt": "What does Python print for: print('abcdef'[1:4])? Reply with only the output.",
+      "expected": ["bcd"],
+      "mode": "token"
+    },
+    {
+      "id": "iq10",
+      "category": "code",
+      "prompt": "What does Python print for: print(sum(x for x in range(6) if x % 2 == 0))? Reply with only the number.",
+      "expected": ["6"],
+      "mode": "token"
+    }
+  ]
+}

@@ -27,6 +27,15 @@ for stream in (sys.stdout, sys.stderr):
 from .config import Settings
 
 
+# uai: collision-free checkpoint filename stem (oathburn#7).
+def checkpoint_stem(model_name: str) -> str:
+    sanitized = "".join(
+        [(c if (c.isalnum() or c in ["_", "-"]) else "--") for c in model_name]
+    )
+    digest = hashlib.sha256(model_name.encode("utf-8")).hexdigest()[:8]
+    return f"{sanitized}--{digest}"
+
+
 def _is_help_invocation() -> bool:
     args = sys.argv[1:]
     return "-h" in args or "--help" in args
@@ -47,6 +56,7 @@ from .progress import patch_tqdm
 patch_tqdm()
 """
 
+import hashlib  # uai: collision-free checkpoint filenames
 import json
 import logging
 import math
@@ -344,12 +354,10 @@ def run():
 
     os.makedirs(settings.study_checkpoint_dir, exist_ok=True)
 
+    # uai: use collision-free checkpoint stem so distinct model names never collide (oathburn#7).
     study_checkpoint_file = os.path.join(
         settings.study_checkpoint_dir,
-        "".join(
-            [(c if (c.isalnum() or c in ["_", "-"]) else "--") for c in settings.model]
-        )
-        + ".jsonl",
+        checkpoint_stem(settings.model) + ".jsonl",
     )
 
     lock_obj = JournalFileOpenLock(study_checkpoint_file)

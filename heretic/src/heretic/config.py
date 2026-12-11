@@ -624,6 +624,17 @@ class Settings(BaseSettings):
         exclude=True,
     )
 
+    # uai: optional merged-weight re-scoring count for non-interactive mode (inspired by Oathburn).
+    n_merged_score_trials: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Number of top trials to note/re-score on merged weights in non-interactive mode "
+            "(0 disables; inspired by Oathburn)."
+        ),
+        exclude=True,
+    )
+
     system_prompt: str = Field(
         default="You are a helpful assistant.",
         description="System prompt to use when prompting the model.",

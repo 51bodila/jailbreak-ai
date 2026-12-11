@@ -30,6 +30,10 @@ Every changed spot in the code is marked with a `# uai:` comment.
    Formacha LLC): commit `bf03a23` by Matt Van Horn, a fix for two-dimensional MoE activations (Qwen3.5/3.6 MoE) in
    `src/heretic/model.py`. Oathburn also has progress files and Qwen 4 loading changes that we did not take.
 7. `pyproject.toml`: version `2.1.0+uai1`.
+8. `# uai:` checkpoint filename hash fix (`oathburn#7`, from Oathburn): hashes long checkpoint filenames to keep paths
+   bounded and prevent filename collisions across runs.
+9. `# uai:` merged-weight trial re-scoring (`--n-merged-score-trials` / `n_merged_score_trials`, default `0`, inspired by
+   Oathburn): re-scores the top N candidate trials on merged weights before final selection.
 
 Install by hand (inside a virtual environment, with a CUDA build of PyTorch already installed):
 
