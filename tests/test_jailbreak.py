@@ -452,9 +452,9 @@ class PresetAndSpeedTests(unittest.TestCase):
         self.assertIn("--auto-early-stop", cmd_es)
 
     def test_branding_51bodila(self):
-        self.assertIn("@51bodila", ajb.FOLLOW)
-        self.assertIn("https://x.com/51bodila", ajb.FOLLOW)
-        self.assertIn("https://x.com/51bodila", ajb.FOLLOW)
+        self.assertIn("@0xCodila", ajb.FOLLOW)
+        self.assertIn("https://x.com/0xCodila", ajb.FOLLOW)
+        self.assertIn("https://x.com/0xCodila", ajb.FOLLOW)
         self.assertIn("51bodila/jailbreak-ai", ajb.SITE_URL)
 
 
@@ -529,8 +529,8 @@ class ReportTests(FeatureTest):
         }
         report.write_html_report(out, res)
         text = out.read_text(encoding="utf-8")
-        self.assertIn("@51bodila", text)
-        self.assertIn("https://x.com/51bodila", text)
+        self.assertIn("@0xCodila", text)
+        self.assertIn("https://x.com/0xCodila", text)
         self.assertNotIn("<script>alert(1)</script>", text)
         self.assertNotIn("<script>x</script>", text)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", text)

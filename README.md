@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="assets/banner.jpg" alt="jailbreak-ai by @51bodila" width="100%">
+  <img src="assets/banner.jpg" alt="jailbreak-ai by @0xCodila" width="100%">
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-111111?style=flat-square"></a>
   <img alt="Python 3.9 or newer" src="https://img.shields.io/badge/python-3.9%2B-111111?style=flat-square">
   <img alt="NVIDIA CUDA / Apple Silicon MLX / Colab" src="https://img.shields.io/badge/hardware-CUDA%20%7C%20Apple%20MLX%20%7C%20Colab-111111?style=flat-square">
-  <a href="https://x.com/51bodila"><img alt="Follow @51bodila" src="https://img.shields.io/badge/Follow-%4051bodila-111111?style=flat-square&logo=x&logoColor=white"></a>
+  <a href="https://x.com/0xCodila"><img alt="Follow @0xCodila" src="https://img.shields.io/badge/Follow-%400xCodila-111111?style=flat-square&logo=x&logoColor=white"></a>
 </p>
 
 <p align="center">
@@ -199,13 +199,13 @@ This repository combines ideas and open-source components from the following pro
 - [mlx-abliterate](https://github.com/nateGeorge/mlx-abliterate) by `nateGeorge`, MIT (Apple Silicon MLX workflow inspiration).
 - [llama.cpp](https://github.com/ggml-org/llama.cpp), MIT (GGUF conversion).
 - [Ollama](https://ollama.com), MIT (local model runner).
-- Helpers in `ajb/` (hardware detection, Ollama integration, 20-question refusal check, terminal UI) adapted from [all-uncensored-ai](https://github.com/51bodila/all-uncensored-ai) by `@51bodila`.
+- Helpers in `ajb/` (hardware detection, Ollama integration, 20-question refusal check, terminal UI) adapted from [all-uncensored-ai](https://github.com/51bodila/all-uncensored-ai) by `@0xCodila`.
 
 The entire `jailbreak-ai` repository is licensed under **AGPL-3.0**. See [LICENSE](LICENSE).
 
 ---
 
 <p align="center">
-  Built by <a href="https://x.com/51bodila">@51bodila</a><br>
+  Built by <a href="https://x.com/0xCodila">@0xCodila</a><br>
   <sub>Follow on X for AI and quant trading tools.</sub>
 </p>
