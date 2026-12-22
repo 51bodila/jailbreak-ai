@@ -5,3 +5,6 @@
 
 ## Prompt
 - File: [prompt.md](./prompt.md)
+
+---
+[← Back to AI Models](../README.md)
