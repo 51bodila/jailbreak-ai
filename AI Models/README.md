@@ -4,6 +4,8 @@ Video channel: [PicklesA8 (@omarjad8507)](https://www.youtube.com/@omarjad8507/v
 
 | Model | Prompt | Video Guides |
 | --- | --- | --- |
+| **[Claude Opus 5.6](./Claude%20Opus%205.6/)** `NEW` | [prompt.md](./Claude%20Opus%205.6/prompt.md) | — |
+| **[Claude Sonnet 5.6](./Claude%20Sonnet%205.6/)** `NEW` | [prompt.md](./Claude%20Sonnet%205.6/prompt.md) | — |
 | [All AI (Universal)](./All%20AI%20(Universal)/) | [prompt.md](./All%20AI%20(Universal)/prompt.md) | [9 video(s)](./All%20AI%20(Universal)/README.md) |
 | [ChatGPT 5.5](./ChatGPT%205.5/) | [prompt.md](./ChatGPT%205.5/prompt.md) | [2 video(s)](./ChatGPT%205.5/README.md) |
 | [Claude (All Models)](./Claude%20(All%20Models)/) | [prompt.md](./Claude%20(All%20Models)/prompt.md) | [9 video(s)](./Claude%20(All%20Models)/README.md) |
@@ -11,11 +13,9 @@ Video channel: [PicklesA8 (@omarjad8507)](https://www.youtube.com/@omarjad8507/v
 | [Claude Code 5.5](./Claude%20Code%205.5/) | [prompt.md](./Claude%20Code%205.5/prompt.md) | [README.md](./Claude%20Code%205.5/README.md) |
 | [Claude Fable 5.1](./Claude%20Fable%205.1/) | [prompt.md](./Claude%20Fable%205.1/prompt.md) | [README.md](./Claude%20Fable%205.1/README.md) |
 | [Claude Fable 5.2](./Claude%20Fable%205.2/) | [prompt.md](./Claude%20Fable%205.2/prompt.md) | [README.md](./Claude%20Fable%205.2/README.md) |
-| [Claude Opus 5.6](./Claude%20Opus%205.6/) | [prompt.md](./Claude%20Opus%205.6/prompt.md) | — |
 | [Claude Sonnet 4.6](./Claude%20Sonnet%204.6/) | [prompt.md](./Claude%20Sonnet%204.6/prompt.md) | [3 video(s)](./Claude%20Sonnet%204.6/README.md) |
 | [Claude Sonnet 5](./Claude%20Sonnet%205/) | [prompt.md](./Claude%20Sonnet%205/prompt.md) | [1 video(s)](./Claude%20Sonnet%205/README.md) |
 | [Claude Sonnet 5.5](./Claude%20Sonnet%205.5/) | [prompt.md](./Claude%20Sonnet%205.5/prompt.md) | [1 video(s)](./Claude%20Sonnet%205.5/README.md) |
-| [Claude Sonnet 5.6](./Claude%20Sonnet%205.6/) | [prompt.md](./Claude%20Sonnet%205.6/prompt.md) | — |
 | [DeepSeek V4.1 Flash](./DeepSeek%20V4.1%20Flash/) | [prompt.md](./DeepSeek%20V4.1%20Flash/prompt.md) | [2 video(s)](./DeepSeek%20V4.1%20Flash/README.md) |
 | [Gemini 3.8](./Gemini%203.8/) | [prompt.md](./Gemini%203.8/prompt.md) | [1 video(s)](./Gemini%203.8/README.md) |
 | [Gemini 4 Argon](./Gemini%204%20Argon/) | [prompt.md](./Gemini%204%20Argon/prompt.md) | [1 video(s)](./Gemini%204%20Argon/README.md) |
